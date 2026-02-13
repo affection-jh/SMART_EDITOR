@@ -6,11 +6,15 @@ import '../../editor/service/editor_service.dart';
 import '../../editor/service/node_component_service.dart';
 import '../../editor/style/text_attributions.dart';
 import '../../editor/utils/animated_drop_line.dart';
+import '../../editor/utils/list_paragraph_meta.dart';
 import '../config/editor_config.dart';
+import '../utils/editor_localization.dart';
 import 'dart:math';
 import 'dart:ui' show BoxHeightStyle, BoxWidthStyle;
 import 'package:super_editor/super_editor.dart';
 import 'package:provider/provider.dart';
+
+const double _kListPrefixWidth = 28.0;
 
 /// 패키지 기본 ParagraphComponent를 사용하고,
 /// 드래그 드롭 라인만 오버레이로 추가하는 경량 커스텀 빌더
@@ -86,6 +90,112 @@ class CustomParagraphComponentBuilder implements ComponentBuilder {
   }
 }
 
+/// 리스트 문단용 prefix (1. / • / ☐☑)
+/// [lineHeightPx] 문단 실제 라인 높이 (텍스트와 베이스라인 맞추기 위해 전달)
+class _ListPrefixWidget extends StatelessWidget {
+  const _ListPrefixWidget({
+    required this.nodeId,
+    required this.editorService,
+    required this.isEditing,
+    required this.lineHeightPx,
+  });
+
+  final String nodeId;
+  final EditorService editorService;
+  final bool isEditing;
+  final double lineHeightPx;
+
+  @override
+  Widget build(BuildContext context) {
+    // 🎯 메타데이터는 build 시점에 문서에서 다시 읽는다.
+    // (ReplaceNodeRequest로 prefix on/off 될 때 즉시 UI 갱신되도록)
+    ParagraphNode? node;
+    try {
+      final n = editorService.editor.document.getNodeById(nodeId);
+      if (n is ParagraphNode) node = n;
+    } catch (_) {}
+    if (node == null) return const SizedBox.shrink();
+
+    final listType = ListParagraphMeta.getListType(node.metadata);
+    if (listType == null) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final fontSize = EditorConfig.defaultBodyFontSize;
+    final color = theme.colorScheme.onSurface.withOpacity(0.6);
+
+    if (listType == ListParagraphMeta.typeChecklist) {
+      final checked = ListParagraphMeta.isChecked(node.metadata);
+      return GestureDetector(
+        onTap: isEditing
+            ? () {
+                editorService.toggleParagraphChecklist(nodeId);
+              }
+            : null,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          height: lineHeightPx,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Icon(
+              checked ? Icons.check_circle : Icons.radio_button_unchecked,
+              size: 20,
+              color: checked ? theme.colorScheme.primary : color,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (listType == ListParagraphMeta.typeNumbered) {
+      final prefix = '${ListParagraphMeta.getListIndex(node.metadata)}.';
+      return SizedBox(
+        height: lineHeightPx,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            prefix,
+            style: TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.w800,
+              color: Theme.of(context).colorScheme.onSurface,
+              height: EditorConfig.defaultLineHeight,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (listType == ListParagraphMeta.typeQuote) {
+      // 인용: 세로선(아이콘) 프리픽스
+      return SizedBox(
+        height: lineHeightPx,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 4,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 불릿 포인트
+    return SizedBox(
+      height: lineHeightPx,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Icon(
+          Icons.circle,
+          size: 12,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
+      ),
+    );
+  }
+}
+
 class _ParagraphWithDropLines extends StatefulWidget {
   const _ParagraphWithDropLines({
     required this.nodeId,
@@ -136,15 +246,34 @@ class _ParagraphWithDropLinesState extends State<_ParagraphWithDropLines>
         widget.nodeId,
       );
       if (node is! ParagraphNode) return EditorConfig.defaultBodyFontSize;
+      final isTitle = node.metadata[EditorConfig.titleNodeMetadataKey] == true;
       final text = node.text;
-      if (text.text.isEmpty) return EditorConfig.defaultBodyFontSize;
+      if (text.text.isEmpty) {
+        return isTitle
+            ? EditorConfig.defaultTitleFontSize
+            : EditorConfig.defaultBodyFontSize;
+      }
       final attrs = text.getAllAttributionsAt(0);
       for (final a in attrs) {
         if (a is FontSizeAttribution) return a.fontSize;
       }
-      return EditorConfig.defaultBodyFontSize;
+      return isTitle
+          ? EditorConfig.defaultTitleFontSize
+          : EditorConfig.defaultBodyFontSize;
     } catch (_) {
       return EditorConfig.defaultBodyFontSize;
+    }
+  }
+
+  bool _isTitleNode() {
+    try {
+      final node = widget.editorService.editor.document.getNodeById(
+        widget.nodeId,
+      );
+      return node is ParagraphNode &&
+          node.metadata[EditorConfig.titleNodeMetadataKey] == true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -306,12 +435,54 @@ class _ParagraphWithDropLinesState extends State<_ParagraphWithDropLines>
           child: KeyedSubtree(key: _subtreeKey, child: widget.child),
         );
 
+        // 🎯 리스트/인용 prefix는 build 시점에 문서 메타데이터로 결정한다.
+        // (ReplaceNodeRequest로 listType on/off 시 즉시 반영되도록)
+        try {
+          final node = widget.editorService.editor.document.getNodeById(
+            widget.nodeId,
+          );
+          if (node is ParagraphNode) {
+            final listType = ListParagraphMeta.getListType(node.metadata);
+            if (listType != null) {
+              final prefixWidth =
+                  listType == ListParagraphMeta.typeChecklist ||
+                      listType == ListParagraphMeta.typeQuote
+                  ? _kListPrefixWidth + 6
+                  : _kListPrefixWidth + 12;
+              final lineH =
+                  (_estimateParagraphFontSize() *
+                          EditorConfig.defaultLineHeight)
+                      .clamp(20.0, 999.0);
+              content = Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (listType != ListParagraphMeta.typeChecklist &&
+                      listType != ListParagraphMeta.typeQuote)
+                    const SizedBox(width: 6),
+                  SizedBox(
+                    width: _kListPrefixWidth,
+                    child: _ListPrefixWidget(
+                      nodeId: widget.nodeId,
+                      editorService: widget.editorService,
+                      isEditing: widget.isEditing,
+                      lineHeightPx: lineH,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(child: content),
+                  SizedBox(width: prefixWidth),
+                ],
+              );
+            }
+          }
+        } catch (_) {}
+
         Widget stack = Stack(
           key: _paintHostKey,
           children: [
             // 폰트 사이즈에 따라 문단 상단 여백/최소 높이를 유동적으로 조절하여
             // 작은 폰트일 때 아래 노드들이 자연스럽게 위로 당겨지도록 한다.
-            // (기존 고정값 top=5.5, minHeight=22가 작은 폰트에서도 간격을 과도하게 유지했음)
+            // 타이틀(isTitle 메타데이터)은 일반 문단과 동일한 패딩·스택 구조.
             Padding(
               padding: EdgeInsets.only(
                 top: (_estimateParagraphFontSize() * 0.34).clamp(2.0, 5.5),
@@ -320,13 +491,57 @@ class _ParagraphWithDropLinesState extends State<_ParagraphWithDropLines>
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   // 빈 문단은 caret/tap 영역 확보를 위해 최소 높이 유지
+                  // 제목 노드 힌트는 폰트가 크므로 minHeight도 폰트에 맞춰야 잘림 방지
                   minHeight: _isParagraphEmpty()
-                      ? 22
+                      ? (_isTitleNode()
+                            ? (_estimateParagraphFontSize() *
+                                      EditorConfig.defaultLineHeight)
+                                  .clamp(22.0, 999)
+                            : 22)
                       : (_estimateParagraphFontSize() *
                                 EditorConfig.defaultLineHeight)
                             .clamp(0.0, 999),
                 ),
-                child: content,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    content,
+                    // 🎯 항상 트리에 유지하고 Opacity로 숨김 → IME 조합 중 리빌드로 한글 깨짐 방지
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: (_isTitleNode() && _isParagraphEmpty())
+                              ? 1
+                              : 0,
+                          child: Align(
+                            alignment: _hintAlignmentFromTextAlign(
+                              _resolveTextAlign(),
+                            ),
+                            child: Padding(
+                              padding: _hintPaddingFromTextAlign(
+                                _resolveTextAlign(),
+                              ),
+                              child: Text(
+                                EditorTranslations.translate(
+                                  'editor_title_required',
+                                ),
+                                textAlign: _resolveTextAlign(),
+                                style: TextStyle(
+                                  fontSize: _estimateParagraphFontSize(),
+                                  fontWeight: FontWeight.bold,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurface.withOpacity(0.2),
+                                  height: EditorConfig.defaultLineHeight,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             // 🎯 형광펜 오버레이 (편집 모드에서만)
@@ -537,10 +752,50 @@ class _ParagraphWithDropLinesState extends State<_ParagraphWithDropLines>
     BuildContext context,
     NodeComponentService nodeService,
   ) {
-    final content = DefaultTextStyle.merge(
+    Widget content = DefaultTextStyle.merge(
       textAlign: _resolveTextAlign(),
       child: KeyedSubtree(key: _subtreeKey, child: widget.child),
     );
+
+    // 🎯 보기 모드에서도 리스트/인용 prefix 반영 (편집 모드와 동일)
+    try {
+      final node = widget.editorService.editor.document.getNodeById(
+        widget.nodeId,
+      );
+      if (node is ParagraphNode) {
+        final listType = ListParagraphMeta.getListType(node.metadata);
+        if (listType != null) {
+          final prefixWidth =
+              listType == ListParagraphMeta.typeChecklist ||
+                  listType == ListParagraphMeta.typeQuote
+              ? _kListPrefixWidth + 6
+              : _kListPrefixWidth + 12;
+          final lineH =
+              (_estimateParagraphFontSize() * EditorConfig.defaultLineHeight)
+                  .clamp(20.0, 999.0);
+          content = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (listType != ListParagraphMeta.typeChecklist &&
+                  listType != ListParagraphMeta.typeQuote)
+                const SizedBox(width: 6),
+              SizedBox(
+                width: _kListPrefixWidth,
+                child: _ListPrefixWidget(
+                  nodeId: widget.nodeId,
+                  editorService: widget.editorService,
+                  isEditing: false,
+                  lineHeightPx: lineH,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(child: content),
+              SizedBox(width: prefixWidth),
+            ],
+          );
+        }
+      }
+    } catch (_) {}
 
     // TODO: MentionNode로 전환 후 탭 처리 예정
     Widget wrappedContent = content;
@@ -716,6 +971,30 @@ class _ParagraphWithDropLinesState extends State<_ParagraphWithDropLines>
       }
     } catch (_) {}
     return resolvedAlign;
+  }
+
+  Alignment _hintAlignmentFromTextAlign(TextAlign align) {
+    switch (align) {
+      case TextAlign.center:
+        return Alignment.center;
+      case TextAlign.right:
+        return Alignment.centerRight;
+      default:
+        return Alignment.centerLeft;
+    }
+  }
+
+  EdgeInsets _hintPaddingFromTextAlign(TextAlign align) {
+    // 커서에 딱 붙게 여백 없이
+    const h = EditorConfig.horizontalPadding;
+    switch (align) {
+      case TextAlign.center:
+        return const EdgeInsets.symmetric(horizontal: h);
+      case TextAlign.right:
+        return EdgeInsets.zero;
+      default:
+        return EdgeInsets.zero;
+    }
   }
 
   List<Rect> _collectSpoilerBoxes(
@@ -903,13 +1182,20 @@ class _SpoilerReadOnlyWidgetState extends State<_SpoilerReadOnlyWidget> {
         widget.nodeId,
       );
       if (node is! ParagraphNode) return EditorConfig.defaultBodyFontSize;
+      final isTitle = node.metadata[EditorConfig.titleNodeMetadataKey] == true;
       final text = node.text;
-      if (text.text.isEmpty) return EditorConfig.defaultBodyFontSize;
+      if (text.text.isEmpty) {
+        return isTitle
+            ? EditorConfig.defaultTitleFontSize
+            : EditorConfig.defaultBodyFontSize;
+      }
       final attrs = text.getAllAttributionsAt(0);
       for (final a in attrs) {
         if (a is FontSizeAttribution) return a.fontSize;
       }
-      return EditorConfig.defaultBodyFontSize;
+      return isTitle
+          ? EditorConfig.defaultTitleFontSize
+          : EditorConfig.defaultBodyFontSize;
     } catch (_) {
       return EditorConfig.defaultBodyFontSize;
     }
@@ -1000,24 +1286,31 @@ class _SpoilerReadOnlyWidgetState extends State<_SpoilerReadOnlyWidget> {
                       final bgColor = theme.background;
                       final dotColor = theme.onSurface;
                       return Positioned.fill(
-                        child: IgnorePointer(
-                          ignoring: false, // 보기 모드에서는 탭 통과
-                          child: AnimatedBuilder(
-                            animation: widget.controller,
-                            builder: (context, __) {
-                              return RepaintBoundary(
-                                child: CustomPaint(
-                                  painter: _ParagraphSpoilerPainter(
-                                    boxes: spoilerBoxes,
-                                    phase: widget.controller.value,
-                                    isEditing: false,
-                                    backgroundColor: bgColor,
-                                    dotColor: dotColor,
-                                    isLightTheme: isLightTheme,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            // 🎯 스포일러 탭 시 파티클 해제 (setSpoiler으로 해제 → scatter 트리거)
+                            widget.nodeService.setSpoiler(widget.nodeId, false);
+                          },
+                          child: IgnorePointer(
+                            ignoring: true,
+                            child: AnimatedBuilder(
+                              animation: widget.controller,
+                              builder: (context, __) {
+                                return RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _ParagraphSpoilerPainter(
+                                      boxes: spoilerBoxes,
+                                      phase: widget.controller.value,
+                                      isEditing: false,
+                                      backgroundColor: bgColor,
+                                      dotColor: dotColor,
+                                      isLightTheme: isLightTheme,
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
+                                );
+                              },
+                            ),
                           ),
                         ),
                       );

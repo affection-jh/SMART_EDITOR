@@ -1,3 +1,4 @@
+import 'emum_config.dart';
 import '../../editor/component/clip_component.dart';
 import '../../editor/component/link_component.dart';
 import '../../editor/component/pageview_image_component.dart';
@@ -17,6 +18,18 @@ class EditorConfig {
 
   /// 기본 본문 텍스트 폰트 사이즈
   static const double defaultBodyFontSize = 16.0;
+
+  /// 맨 위 제목 노드 기본 폰트 사이즈 (메타데이터 isTitle: true)
+  static const double defaultTitleFontSize = 25.0;
+
+  /// 제목 노드 수직 패딩 (top/bottom)
+  static const double defaultTitleVerticalPadding = 12.0;
+
+  /// 제목 노드 여부 메타데이터 키
+  static const String titleNodeMetadataKey = 'isTitle';
+
+  /// 발행 시 기본 공개범위 (draftData.visibility가 없을 때)
+  static const AccessLevel defaultPublishAccessLevel = AccessLevel.private;
 
   /// 좌우 수평 패딩 (텍스트 노드 및 center 모드의 이미지/비디오)
   /// 모든 기기에서 동일한 값 사용 (디자인 시스템 일관성)

@@ -52,10 +52,6 @@ class _LinkOverlayState extends State<LinkOverlay>
   double _dragStartX = 0.0;
   bool _isDragging = false;
 
-  // 페이드 애니메이션
-  late final AnimationController _fadeController;
-  late final Animation<double> _fadeAnimation;
-
   final List<_LinkItem> _items = <_LinkItem>[]; // 여러 링크 큐
   List<String> _suggestions = <String>[]; // URL 추천 목록
   List<String> _linkHistory = <String>[]; // 🎯 링크 추가 기록
@@ -71,35 +67,7 @@ class _LinkOverlayState extends State<LinkOverlay>
     {'name': 'Twitter/X', 'url': 'https://twitter.com'},
     {'name': 'Facebook', 'url': 'https://www.facebook.com'},
     {'name': 'Reddit', 'url': 'https://www.reddit.com'},
-    {'name': 'Amazon', 'url': 'https://www.amazon.com'},
-    {'name': 'Netflix', 'url': 'https://www.netflix.com'},
-    {'name': 'Spotify', 'url': 'https://www.spotify.com'},
-    {'name': 'LinkedIn', 'url': 'https://www.linkedin.com'},
-    {'name': 'GitHub', 'url': 'https://www.github.com'},
-    {'name': 'Wikipedia', 'url': 'https://www.wikipedia.org'},
-    {'name': 'Pinterest', 'url': 'https://www.pinterest.com'},
-    {'name': 'TikTok', 'url': 'https://www.tiktok.com'},
-    {'name': 'Twitch', 'url': 'https://www.twitch.tv'},
-    {'name': 'Discord', 'url': 'https://discord.com'},
-    {'name': 'Medium', 'url': 'https://medium.com'},
-    {'name': 'Stack Overflow', 'url': 'https://stackoverflow.com'},
-    {'name': 'Apple', 'url': 'https://www.apple.com'},
-    {'name': 'Microsoft', 'url': 'https://www.microsoft.com'},
-    {'name': 'Hulu', 'url': 'https://www.hulu.com'},
-    {'name': 'Disney+', 'url': 'https://www.disneyplus.com'},
-    {'name': 'PayPal', 'url': 'https://www.paypal.com'},
-    {'name': 'eBay', 'url': 'https://www.ebay.com'},
-    {'name': 'Craigslist', 'url': 'https://www.craigslist.org'},
-    {'name': 'Etsy', 'url': 'https://www.etsy.com'},
-    {'name': 'Airbnb', 'url': 'https://www.airbnb.com'},
-    {'name': 'Uber', 'url': 'https://www.uber.com'},
-    {'name': 'Dropbox', 'url': 'https://www.dropbox.com'},
-    {'name': 'Zoom', 'url': 'https://zoom.us'},
-    {'name': 'CNN', 'url': 'https://www.cnn.com'},
-    {'name': 'BBC', 'url': 'https://www.bbc.com'},
-    {'name': 'The New York Times', 'url': 'https://www.nytimes.com'},
-    {'name': 'Washington Post', 'url': 'https://www.washingtonpost.com'},
-    {'name': 'The Wall Street Journal', 'url': 'https://www.wsj.com'},
+
     // 한국 사이트
     {'name': '네이버', 'url': 'https://www.naver.com'},
     {'name': '다음', 'url': 'https://www.daum.net'},
@@ -111,17 +79,6 @@ class _LinkOverlayState extends State<LinkOverlay>
   @override
   void initState() {
     super.initState();
-
-    // 페이드 애니메이션 초기화
-    _fadeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 200),
-    );
-    _fadeAnimation = CurvedAnimation(
-      parent: _fadeController,
-      curve: Curves.easeOut,
-    );
-    _fadeController.forward();
 
     // 🎯 수정 모드: 기존 링크 정보로 초기화
     if (widget.initialUrl != null && widget.initialUrl!.isNotEmpty) {
@@ -234,7 +191,6 @@ class _LinkOverlayState extends State<LinkOverlay>
 
   @override
   void dispose() {
-    _fadeController.dispose();
     _url.dispose();
     _focusNode.dispose();
     _customTitleController.dispose();
@@ -244,124 +200,117 @@ class _LinkOverlayState extends State<LinkOverlay>
   }
 
   void _closeOverlay() {
-    _fadeController.reverse().then((_) {
-      if (mounted) {
-        Navigator.of(context).pop();
-      }
-    });
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: const Color(0xFF2D2D2D).withOpacity(0.5),
-      extendBodyBehindAppBar: true,
+      backgroundColor: theme.surface,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(kToolbarHeight),
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            automaticallyImplyLeading: false,
-            systemOverlayStyle: null,
-            title: Container(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: TextField(
-                cursorColor: theme.primary,
-                controller: _url,
-                autofocus: true,
-                focusNode: _focusNode,
-                keyboardAppearance: Brightness.light,
-                style: TextStyle(color: theme.primary, fontSize: 18),
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: theme.surface.withOpacity(0.1),
-                  hintText: context.tr('search_link'),
-                  hintStyle: TextStyle(
-                    color: theme.onSurface.withOpacity(0.6),
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  suffixIcon: _url.text.isNotEmpty
-                      ? TextButton(
-                          onPressed: () {
-                            _focusNode.unfocus();
-                            _enqueueUrl(_url.text.trim());
-                          },
-                          child: Text(
-                            // 🎯 수정 모드일 때 "수정 완료", 추가 모드일 때 "추가"
-                            (widget.initialUrl != null &&
-                                    widget.initialUrl!.isNotEmpty)
-                                ? context.tr('modify_complete')
-                                : context.tr('editor_add'),
-                            style: TextStyle(
-                              color: theme.onSurface.withOpacity(0.8),
-                              fontSize: 16,
-                            ),
-                          ),
-                        )
-                      : Icon(
-                          Icons.search,
-                          color: theme.onSurface.withOpacity(0.6),
-                          size: 22,
-                        ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 16,
-                  ),
-                  isDense: true,
-                  border: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(16)),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(16)),
-                    borderSide: BorderSide.none,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(16)),
-                    borderSide: BorderSide.none,
-                  ),
-                  disabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(16)),
-                    borderSide: BorderSide.none,
-                  ),
+        child: AppBar(
+          backgroundColor: theme.surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          automaticallyImplyLeading: false,
+          systemOverlayStyle: null,
+          title: Container(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: TextField(
+              cursorColor: theme.onSurface,
+              controller: _url,
+              autofocus: true,
+              focusNode: _focusNode,
+              keyboardAppearance: Theme.of(context).brightness,
+              style: TextStyle(color: theme.onSurface, fontSize: 18),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: theme.onSurface.withOpacity(0.08),
+                hintText: context.tr('search_link'),
+                hintStyle: TextStyle(
+                  color: theme.onSurface,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
                 ),
-                onChanged: (value) {
-                  _onUrlChanged(value);
-                  _updateSuggestions(value);
-                  // 🎯 autoSubmit일 때 URL이 유효하면 즉시 포커스 해제하여 미리보기 표시
-                  if (widget.autoSubmit && value.trim().isNotEmpty) {
-                    final normalized = _normalizeUrl(value.trim());
-                    if (normalized != null && _isValidUrl(normalized)) {
-                      // 다음 프레임에서 포커스 해제 (입력 완료 후)
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted && _focusNode.hasFocus) {
+                suffixIcon: _url.text.isNotEmpty
+                    ? TextButton(
+                        onPressed: () {
                           _focusNode.unfocus();
-                        }
-                      });
-                    }
+                          _enqueueUrl(_url.text.trim());
+                        },
+                        child: Text(
+                          // 🎯 수정 모드일 때 "수정 완료", 추가 모드일 때 "추가"
+                          (widget.initialUrl != null &&
+                                  widget.initialUrl!.isNotEmpty)
+                              ? context.tr('modify_complete')
+                              : context.tr('editor_add'),
+                          style: TextStyle(
+                            color: theme.onSurface.withOpacity(0.8),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      )
+                    : SizedBox.shrink(),
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 8,
+                  horizontal: 16,
+                ),
+
+                isDense: true,
+                border: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(16)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(16)),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(16)),
+                  borderSide: BorderSide.none,
+                ),
+                disabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(16)),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (value) {
+                _onUrlChanged(value);
+                _updateSuggestions(value);
+                // 🎯 autoSubmit일 때 URL이 유효하면 즉시 포커스 해제하여 미리보기 표시
+                if (widget.autoSubmit && value.trim().isNotEmpty) {
+                  final normalized = _normalizeUrl(value.trim());
+                  if (normalized != null && _isValidUrl(normalized)) {
+                    // 다음 프레임에서 포커스 해제 (입력 완료 후)
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _focusNode.hasFocus) {
+                        _focusNode.unfocus();
+                      }
+                    });
                   }
-                },
-                onSubmitted: (value) {
-                  _enqueueUrl(value.trim());
-                },
+                }
+              },
+              onSubmitted: (value) {
+                _enqueueUrl(value.trim());
+              },
+            ),
+          ),
+          actions: [
+            GestureDetector(
+              onTap: () => _closeOverlay(),
+              child: Icon(
+                Icons.close,
+                color: theme.onSurface.withOpacity(0.7),
+                size: 22,
               ),
             ),
-            actions: [
-              GestureDetector(
-                onTap: () => _closeOverlay(),
-                child: Icon(
-                  Icons.close,
-                  color: theme.onSurface.withOpacity(0.7),
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 16),
-            ],
-          ),
+            const SizedBox(width: 16),
+          ],
         ),
       ),
       body: GestureDetector(
@@ -412,62 +361,46 @@ class _LinkOverlayState extends State<LinkOverlay>
         },
         child: Stack(
           children: [
-            // 배경 블러 + 반투명
+            // 배경 (블러 없음, 단색으로 안정적 표시)
             Positioned.fill(
               child: GestureDetector(
                 onTap: () {
-                  // 배경 탭 시 포커스 해제
                   _focusNode.unfocus();
                 },
-                child: FadeTransition(
-                  opacity: _fadeAnimation,
-                  child: Container(
-                    color: theme.surface.withOpacity(0.9),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                      child: Container(color: Colors.transparent),
-                    ),
-                  ),
-                ),
+                child: Container(color: theme.surface),
               ),
             ),
-            FadeTransition(
-              opacity: _fadeAnimation,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 150),
-                          switchInCurve: Curves.easeOut,
-                          switchOutCurve: Curves.easeIn,
-                          child:
-                              // 🎯 autoSubmit일 때 미리보기 표시 (URL이 있고 정규화 가능할 때)
-                              (widget.autoSubmit &&
-                                  _url.text.trim().isNotEmpty &&
-                                  _normalizeUrl(_url.text.trim()) != null)
-                              ? _buildPreviewCard()
-                              : _focusNode.hasFocus
-                              ? _buildSuggestions()
-                              : _items.isNotEmpty
-                              ? _buildItemsList()
-                              : Center(
-                                  key: const ValueKey('empty'),
-                                  child: Text(
-                                    context.tr('add_link_please'),
-                                    style: TextStyle(
-                                      color: theme.onSurface.withOpacity(0.6),
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 150),
+                        switchInCurve: Curves.easeOut,
+                        switchOutCurve: Curves.easeIn,
+                        child:
+                            // 🎯 autoSubmit일 때 미리보기 표시 (URL이 있고 정규화 가능할 때)
+                            (widget.autoSubmit &&
+                                _url.text.trim().isNotEmpty &&
+                                _normalizeUrl(_url.text.trim()) != null)
+                            ? _buildPreviewCard()
+                            : _focusNode.hasFocus
+                            ? _buildSuggestions()
+                            : _items.isNotEmpty
+                            ? _buildItemsList()
+                            : Text(
+                                '',
+                                style: TextStyle(
+                                  color: theme.onSurface,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w500,
                                 ),
-                        ),
+                              ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -477,61 +410,67 @@ class _LinkOverlayState extends State<LinkOverlay>
                 _normalizeUrl(_url.text.trim()) != null &&
                 !_focusNode.hasFocus)
               Positioned(
-                left: 20,
-                right: 20,
+                left: 30,
+                right: 30,
                 bottom: 16,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     minimumSize: Size(double.infinity, 50),
-                    backgroundColor: theme.primary,
-                    foregroundColor: theme.onPrimary,
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    backgroundColor: theme.onSurface,
+                    foregroundColor: theme.surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
                     ),
                   ),
                   onPressed: () async {
-                    if (_url.text.trim().isNotEmpty) {
-                      // 🎯 URL 정규화하여 기록에 저장
-                      final normalizedUrl = _normalizeUrl(_url.text.trim());
-                      if (normalizedUrl != null) {
-                        await _saveLinkHistory(normalizedUrl);
-                      }
+                    if (_url.text.trim().isEmpty) return;
+                    // 🎯 제출 시점에 썸네일 URL 고정 전달 (웹에서 긁어온 이미지가 에디터에 그대로 반영되도록)
+                    final url = _url.text.trim();
+                    final normalizedUrl = _normalizeUrl(url);
+                    if (normalizedUrl != null)
+                      await _saveLinkHistory(normalizedUrl);
 
-                      // 🎯 사용자가 입력한 타이틀이 있으면 사용, 없으면 메타데이터 타이틀 또는 도메인 사용
-                      final finalTitle =
-                          _customTitleController.text.trim().isNotEmpty
-                          ? _customTitleController.text.trim()
-                          : (_pTitle?.isNotEmpty == true ? _pTitle : null);
+                    final finalTitle =
+                        _customTitleController.text.trim().isNotEmpty
+                        ? _customTitleController.text.trim()
+                        : (_pTitle?.isNotEmpty == true ? _pTitle : null);
+                    final thumb = _effectiveThumbnailUrl(
+                      normalizedUrl ?? url,
+                      metaThumb: _pThumb,
+                    );
 
-                      widget.onSubmit(
-                        url: normalizedUrl ?? _url.text.trim(),
-                        title: finalTitle,
-                        description: _pDesc,
-                        thumbnailUrl: _pThumb,
-                      );
-                      _closeOverlay();
-                    }
+                    widget.onSubmit(
+                      url: normalizedUrl ?? url,
+                      title: finalTitle,
+                      description: _pDesc,
+                      thumbnailUrl: thumb,
+                    );
+                    _closeOverlay();
                   },
                   child: Text(
                     // 🎯 수정 모드일 때 "수정 완료", 추가 모드일 때 "추가"
                     (widget.initialUrl != null && widget.initialUrl!.isNotEmpty)
                         ? context.tr('modify_complete')
                         : context.tr('editor_add'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
             // 기존 버튼 (에디터용)
             if (!widget.autoSubmit && _items.isNotEmpty && !_focusNode.hasFocus)
               Positioned(
-                left: 20,
-                right: 20,
+                left: 30,
+                right: 30,
                 bottom: 16,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     minimumSize: Size(double.infinity, 50),
-                    backgroundColor: _items.isEmpty ? null : theme.primary,
-                    foregroundColor: _items.isEmpty ? null : theme.onPrimary,
+                    backgroundColor: _items.isEmpty ? null : theme.onSurface,
+                    foregroundColor: _items.isEmpty ? null : theme.surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20),
                     ),
@@ -551,7 +490,10 @@ class _LinkOverlayState extends State<LinkOverlay>
                               url: normalizedUrl ?? it.url,
                               title: it.title,
                               description: it.description,
-                              thumbnailUrl: it.thumbnailUrl,
+                              thumbnailUrl: _effectiveThumbnailUrl(
+                                normalizedUrl ?? it.url,
+                                metaThumb: it.thumbnailUrl,
+                              ),
                             );
                           }
                           _closeOverlay();
@@ -562,7 +504,10 @@ class _LinkOverlayState extends State<LinkOverlay>
                         : context
                               .tr('add_with_count')
                               .replaceAll('{count}', '${_items.length}'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
@@ -673,6 +618,26 @@ class _LinkOverlayState extends State<LinkOverlay>
 
     // 기본 URL 패턴 검증 (최소한 http://domain 형태)
     return RegExp(r'^https?://[a-zA-Z0-9.-]+').hasMatch(trimmed);
+  }
+
+  String? _faviconUrlFor(String rawUrl) {
+    final normalized = _normalizeUrl(rawUrl) ?? rawUrl;
+    try {
+      final uri = Uri.parse(normalized);
+      final host = uri.host;
+      if (host.isEmpty) return null;
+      final domainForIcon = host.replaceFirst('www.', '');
+      return 'https://www.google.com/s2/favicons?domain=$domainForIcon&sz=64';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 오버레이 미리보기에서 보이는 썸네일(og:image 우선, 없으면 파비콘)을 그대로 전달하기 위한 유틸.
+  String? _effectiveThumbnailUrl(String rawUrl, {String? metaThumb}) {
+    final t = metaThumb;
+    if (t != null && t.isNotEmpty) return t;
+    return _faviconUrlFor(rawUrl);
   }
 
   void _updateSuggestions(String input) {
@@ -850,6 +815,7 @@ class _LinkOverlayState extends State<LinkOverlay>
               ? '${siteInfo['name']} - $suggestion'
               : suggestion;
 
+          final theme = Theme.of(context).colorScheme;
           return InkWell(
             onTap: () {
               _focusNode.unfocus();
@@ -870,7 +836,7 @@ class _LinkOverlayState extends State<LinkOverlay>
                     child: Text(
                       displayName,
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.9),
+                        color: theme.onSurface,
                         fontWeight: FontWeight.w400,
                         fontSize: 15,
                       ),
@@ -924,6 +890,7 @@ class _LinkOverlayState extends State<LinkOverlay>
     try {
       final client = HttpClient();
       client.connectionTimeout = const Duration(seconds: 6);
+      client.badCertificateCallback = (_, __, ___) => true;
       final req = await client.getUrl(Uri.parse(url));
       req.followRedirects = true;
       final res = await req.close();
@@ -1125,6 +1092,7 @@ class _LinkOverlayState extends State<LinkOverlay>
       domain = url;
     }
 
+    final theme = Theme.of(context).colorScheme;
     return Padding(
       key: const ValueKey('preview_card'),
       padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 12),
@@ -1149,21 +1117,10 @@ class _LinkOverlayState extends State<LinkOverlay>
                 clipBehavior: Clip.antiAlias,
                 child: Builder(
                   builder: (context) {
-                    // 도메인에서 썸네일 URL 생성 (Google Favicon API)
-                    String? thumbnailUrl;
-                    try {
-                      final uri = Uri.parse(displayUrl);
-                      final domainForIcon = uri.host.replaceFirst('www.', '');
-                      thumbnailUrl =
-                          'https://www.google.com/s2/favicons?domain=$domainForIcon&sz=64';
-                    } catch (_) {
-                      thumbnailUrl = null;
-                    }
-
-                    // 메타데이터에서 썸네일이 있으면 우선 사용
-                    if (_pThumb != null && _pThumb!.isNotEmpty) {
-                      thumbnailUrl = _pThumb;
-                    }
+                    final thumbnailUrl = _effectiveThumbnailUrl(
+                      displayUrl,
+                      metaThumb: _pThumb,
+                    );
 
                     if (_isFetchingMeta && thumbnailUrl == null) {
                       return const Center(
@@ -1220,16 +1177,17 @@ class _LinkOverlayState extends State<LinkOverlay>
                     TextField(
                       controller: _customTitleController,
                       focusNode: _titleFocusNode,
-                      keyboardAppearance: Brightness.light,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      keyboardAppearance: Theme.of(context).brightness,
+                      style: TextStyle(
+                        color: theme.onSurface,
                         fontSize: 20,
                         fontWeight: FontWeight.w600,
                       ),
+                      cursorColor: theme.onSurface,
                       decoration: InputDecoration(
                         hintText: domain,
                         hintStyle: TextStyle(
-                          color: Colors.white.withOpacity(0.5),
+                          color: theme.onSurface.withOpacity(0.5),
                           fontSize: 20,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1249,7 +1207,7 @@ class _LinkOverlayState extends State<LinkOverlay>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.6),
+                        color: theme.onSurface.withOpacity(0.6),
                         fontSize: 13,
                       ),
                     ),

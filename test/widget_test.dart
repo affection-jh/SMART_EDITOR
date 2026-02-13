@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:smart_editor/main.dart';
-import 'package:smart_editor/upload/upload_service.dart';
+import 'package:smart_editor/upload/service/upload_service.dart';
 
 void main() {
   testWidgets('Counter increments smoke test', (WidgetTester tester) async {

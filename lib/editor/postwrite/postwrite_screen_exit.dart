@@ -20,6 +20,8 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
   NodeComponentService get nodeComponentService;
   MutableDocumentComposer get composer;
   Future<bool> Function() get saveDraft;
+  /// 수정 모드일 때 true (뒤로가기 시 "수정을 취소할까요?" 등 다른 문구 사용)
+  bool get isEditMode;
 
   /// 키보드 닫기
   void dismissKeyboard() {
@@ -52,7 +54,29 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
   }
 
   /// 변경사항 있을 때 나가기 처리
+  /// 수정 모드에서는 임시저장 없이 '나가기' / '계속 작성' 두 옵션만 표시
   Future<bool> handleExitWithChanges() async {
+    if (isEditMode) {
+      final shouldExit = await DialogUtils.showConfirmDialog(
+        context,
+        title: context.tr('editor_cancel_edit_title'),
+        message: context.tr('editor_cancel_edit_message'),
+        confirmText: context.tr('editor_exit'),
+        cancelText: context.tr('editor_continue_writing'),
+        isDestructive: false,
+      );
+      if (shouldExit == true) {
+        dismissKeyboard();
+        if (mounted) {
+          await performExitEditor(
+            forceAutoDraftIfChanged: false,
+            clearAutoDraft: true,
+          );
+        }
+      }
+      return false;
+    }
+
     final shouldSave = await DialogUtils.showConfirmDialog(
       context,
       title: context.tr('editor_discard_or_save_title'),
@@ -63,7 +87,6 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
     );
 
     if (shouldSave == true) {
-      // 저장 선택 → 임시저장 후 나가기
       final success = await saveDraft();
       if (success) {
         await performExitEditor(
@@ -71,7 +94,6 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
           clearAutoDraft: false,
         );
       }
-      // 저장 실패 시 편집기 유지
     } else if (shouldSave == false) {
       dismissKeyboard();
       if (mounted) {
@@ -81,16 +103,21 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
         );
       }
     }
-    // null이면 다이얼로그만 닫힘 (편집기 유지)
     return false;
   }
 
   /// 변경사항 없을 때 나가기 처리
   Future<bool> handleExitWithoutChanges() async {
+    final title = isEditMode
+        ? context.tr('editor_cancel_edit_title')
+        : context.tr('editor_exit_writing_title');
+    final message = isEditMode
+        ? context.tr('editor_cancel_edit_message')
+        : context.tr('editor_exit_writing_message');
     final shouldExit = await DialogUtils.showConfirmDialog(
       context,
-      title: context.tr('editor_exit_writing_title'),
-      message: context.tr('editor_exit_writing_message'),
+      title: title,
+      message: message,
       confirmText: context.tr('editor_exit'),
       cancelText: context.tr('editor_continue_writing'),
       isDestructive: false,
@@ -115,6 +142,11 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
   }) async {
     if (!mounted) return;
 
+    // 나갈 때는 항상 키보드 먼저 내리기
+    dismissKeyboard();
+    await Future.delayed(const Duration(milliseconds: 150));
+    if (!mounted) return;
+
     final shouldClearAutoDraft = clearAutoDraft;
 
     if (shouldClearAutoDraft) {
@@ -128,11 +160,6 @@ mixin PostwriteScreenExit<T extends StatefulWidget> on State<T> {
     }
 
     if (!mounted) return;
-
-    // keyboard hide for layout recalculation
-    editorFocusNode.unfocus();
-    FocusManager.instance.primaryFocus?.unfocus();
-    FocusScope.of(context).unfocus();
 
     try {
       dragService.endDrag();

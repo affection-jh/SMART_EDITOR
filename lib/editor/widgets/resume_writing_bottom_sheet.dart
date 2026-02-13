@@ -6,9 +6,8 @@ enum ResumeWritingChoice { resume, newDraft }
 /// 🎯 "이전에 작성하던 글이 있어요" 바텀시트 (ProfileActionBottomSheet 스타일)
 class ResumeWritingBottomSheet extends StatefulWidget {
   final String? title;
-  final String? subtitle;
 
-  const ResumeWritingBottomSheet({super.key, this.title, this.subtitle});
+  const ResumeWritingBottomSheet({super.key, this.title});
 
   static Future<ResumeWritingChoice?> show(
     BuildContext context, {
@@ -20,8 +19,7 @@ class ResumeWritingBottomSheet extends StatefulWidget {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       barrierColor: Colors.black.withOpacity(0.7),
-      builder: (context) =>
-          ResumeWritingBottomSheet(title: title, subtitle: subtitle),
+      builder: (context) => ResumeWritingBottomSheet(title: title),
     );
   }
 
@@ -36,7 +34,7 @@ class _ResumeWritingBottomSheetState extends State<ResumeWritingBottomSheet> {
     final theme = Theme.of(context);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
       decoration: const BoxDecoration(color: Colors.transparent),
       child: Stack(
         children: [
@@ -53,7 +51,7 @@ class _ResumeWritingBottomSheetState extends State<ResumeWritingBottomSheet> {
               child: Container(
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(30),
+                  borderRadius: BorderRadius.circular(0),
                 ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
@@ -85,19 +83,6 @@ class _ResumeWritingBottomSheetState extends State<ResumeWritingBottomSheet> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (widget.subtitle != null &&
-                        widget.subtitle!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        widget.subtitle!,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
-                          color: theme.colorScheme.onSurface.withOpacity(0.6),
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
                     const SizedBox(height: 24),
                     _buildActionItem(
                       context,
@@ -123,25 +108,32 @@ class _ResumeWritingBottomSheetState extends State<ResumeWritingBottomSheet> {
                       },
                     ),
                     const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.of(context).pop(null),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: theme.colorScheme.onSurface
-                              .withOpacity(0.03),
-                          foregroundColor: theme.colorScheme.onSurface,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: 10,
+                        left: 10,
+                        right: 10,
+                      ),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.of(context).pop(null),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: theme.colorScheme.onSurface
+                                .withOpacity(0.03),
+                            foregroundColor: theme.colorScheme.onSurface,
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            elevation: 0,
                           ),
-                          elevation: 0,
-                        ),
-                        child: Text(
-                          context.tr('editor_cancel'),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
+                          child: Text(
+                            context.tr('editor_cancel'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),

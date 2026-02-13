@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/font.dart';
 import '../style/font_catalog.dart';
@@ -20,15 +19,11 @@ class _FontSelectionConstants {
   static const String keyFavorites = 'editor.favorite_fonts';
 
   // UI 상수
-  static const double maxSheetHeight = 0.9;
   static const double maxContentWidth = 520.0;
-  static const double dragHandleWidth = 40.0;
-  static const double dragHandleHeight = 4.0;
   static const double scrollbarThickness = 6.0;
-  static const double sheetExpandDuration = 300.0;
+
   static const double fontLoadDelayPreloaded = 10.0;
   static const double fontLoadDelayNotPreloaded = 50.0;
-  static const double swipeVelocityThreshold = -300.0;
 
   // 폰트 크기
   static const double fontSizeCurrent = 15.0;
@@ -186,10 +181,8 @@ class _FontOverlayState extends State<FontOverlay> {
 
   void _initializeCategoryByLocale() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // LocaleProvider는 외부 패키지에서 제공되므로 dynamic으로 처리
-      final localeProvider = Provider.of(context, listen: false);
-      final isEnglish = (localeProvider as dynamic).isEnglish as bool? ?? false;
-
+      final isEnglish =
+          EditorTranslations.currentLocale == EditorLocale.english;
       final categoryAll = _FontSelectionConstants.getCategoryAll(context);
       if (isEnglish && _selectedCategory == categoryAll) {
         setState(() {
@@ -219,16 +212,6 @@ class _FontOverlayState extends State<FontOverlay> {
 
   bool _isFavorite(String? family) {
     return family != null && family.isNotEmpty && _favorites.contains(family);
-  }
-
-  void _expandSheet() {
-    widget.sheetController?.animateTo(
-      _FontSelectionConstants.maxSheetHeight,
-      duration: Duration(
-        milliseconds: _FontSelectionConstants.sheetExpandDuration.toInt(),
-      ),
-      curve: Curves.easeOut,
-    );
   }
 
   Future<void> _handleFontSelection(FontItem font) async {
@@ -378,9 +361,7 @@ class _FontOverlayState extends State<FontOverlay> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).colorScheme;
-    // LocaleProvider는 외부 패키지에서 제공되므로 dynamic으로 처리
-    final localeProvider = Provider.of(context);
-    final isEnglish = (localeProvider as dynamic).isEnglish as bool? ?? false;
+    final isEnglish = EditorTranslations.currentLocale == EditorLocale.english;
 
     final fonts = _getFilteredFonts(isEnglish);
     final currentFont = _findCurrentFont(fonts, isEnglish);
@@ -389,44 +370,17 @@ class _FontOverlayState extends State<FontOverlay> {
     return Container(
       decoration: BoxDecoration(
         color: theme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(0)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 8),
-          _buildDragHandle(theme.onSurface),
+          const SizedBox(height: 12),
+
           _buildSearchBar(context, theme, isEnglish),
           const SizedBox(height: 4),
           _buildFontList(context, theme, sortedFonts, currentFont, isEnglish),
         ],
-      ),
-    );
-  }
-
-  Widget _buildDragHandle(Color onSurface) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onVerticalDragEnd: (details) {
-        if (details.velocity.pixelsPerSecond.dy <
-            _FontSelectionConstants.swipeVelocityThreshold) {
-          _expandSheet();
-        }
-      },
-      onTap: _expandSheet,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Center(
-          child: Container(
-            width: _FontSelectionConstants.dragHandleWidth,
-            height: _FontSelectionConstants.dragHandleHeight,
-            decoration: BoxDecoration(
-              color: onSurface.withOpacity(0.3),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
       ),
     );
   }

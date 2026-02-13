@@ -14,7 +14,8 @@ import '../../media/utils/shimmer_box.dart';
 import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../utils/edit_image_cache_manager.dart';
-import '../../upload/upload_service.dart';
+import '../postreader/image_detail_screen.dart';
+import '../../upload/service/upload_service.dart';
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 import 'package:super_editor/super_editor.dart';
@@ -324,12 +325,21 @@ class _SingleImageComponentState extends State<SingleImageComponent>
               if (_wasSpoilerVisible &&
                   !isSpoilerFlag &&
                   _scatterCtrl.status != AnimationStatus.forward) {
-                _scatterActive = true;
-                _scatterCtrl
-                  ..reset()
-                  ..forward();
+                _wasSpoilerVisible = isSpoilerFlag;
+                // 🎯 build 중 reset()/forward() 호출 시 status listener가 setState를 트리거하여
+                // "setState called during build" 발생 → PostFrameCallback으로 지연
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  setState(() {
+                    _scatterActive = true;
+                  });
+                  _scatterCtrl
+                    ..reset()
+                    ..forward();
+                });
+              } else {
+                _wasSpoilerVisible = isSpoilerFlag;
               }
-              _wasSpoilerVisible = isSpoilerFlag;
 
               return Stack(
                 children: [
@@ -381,13 +391,29 @@ class _SingleImageComponentState extends State<SingleImageComponent>
                               });
                             }
                           }
-                        : null,
+                        : (!widget.isEditing
+                            ? () {
+                                // 🎯 보기 모드: 스포일러가 있으면 해제, 없으면 자세히 보기
+                                if (isSpoilerFlag) {
+                                  context
+                                      .read<NodeComponentService>()
+                                      .setSpoiler(widget.nodeId, false);
+                                } else {
+                                  ImageDetailScreen.push(
+                                    context,
+                                    imageUrls: [widget.imageUrl],
+                                    initialIndex: 0,
+                                  );
+                                }
+                              }
+                            : null),
                     onLongPressStart:
-                        widget.isEditing && widget.dragService != null
+                        widget.isEditing &&
+                            widget.dragService != null &&
+                            !isUploading
                         ? (details) {
                             FocusManager.instance.primaryFocus?.unfocus();
                             FocusScope.of(context).unfocus();
-                            // 드래그 시작
                             widget.dragService?.startDrag(
                               widget.nodeId,
                               context,
@@ -396,9 +422,10 @@ class _SingleImageComponentState extends State<SingleImageComponent>
                           }
                         : null,
                     onLongPressMoveUpdate:
-                        widget.isEditing && widget.dragService != null
+                        widget.isEditing &&
+                            widget.dragService != null &&
+                            !isUploading
                         ? (details) {
-                            // 드래그 업데이트
                             widget.dragService?.updateDrag(
                               details.globalPosition,
                               context,
@@ -406,9 +433,10 @@ class _SingleImageComponentState extends State<SingleImageComponent>
                           }
                         : null,
                     onLongPressEnd:
-                        widget.isEditing && widget.dragService != null
+                        widget.isEditing &&
+                            widget.dragService != null &&
+                            !isUploading
                         ? (_) {
-                            // 드래그 종료
                             widget.dragService?.endDrag();
                           }
                         : null,

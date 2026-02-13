@@ -302,9 +302,9 @@ class ContentChangeDetector {
 
         // 특정 키에 대한 정규화
         if (key == 'align' || key == 'padding') {
-          // null과 'center'를 동일하게 취급
-          final aNorm = aVal?.toString() ?? 'center';
-          final bNorm = bVal?.toString() ?? 'center';
+          // null과 기본값(align은 'left', padding은 'center')을 동일하게 취급
+          final aNorm = aVal?.toString() ?? (key == 'align' ? 'left' : 'center');
+          final bNorm = bVal?.toString() ?? (key == 'align' ? 'left' : 'center');
           if (aNorm != bNorm) return false;
           continue;
         }

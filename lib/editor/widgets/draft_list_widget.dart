@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/svg.dart';
 import 'package:intl/intl.dart';
 import '../data/draft.dart';
 import '../service/draft_service.dart';
@@ -383,10 +384,16 @@ class _DraftListWidgetState extends State<DraftListWidget>
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(
-                                Icons.delete_outline,
-                                color: Colors.red,
-                                size: 24,
+                              SvgPicture.asset(
+                                'assets/icons/delete.svg',
+                                width: 20,
+                                height: 20,
+                                color: const ui.Color.fromARGB(
+                                  212,
+                                  251,
+                                  70,
+                                  57,
+                                ),
                               ),
                               const SizedBox(height: 4),
                               Text(
@@ -394,7 +401,7 @@ class _DraftListWidgetState extends State<DraftListWidget>
                                 style: TextStyle(
                                   color: Colors.red,
                                   fontSize: 14,
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],

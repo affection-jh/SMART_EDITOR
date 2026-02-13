@@ -15,7 +15,8 @@ import '../../media/utils/shimmer_box.dart';
 import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../utils/edit_image_cache_manager.dart';
-import '../../upload/upload_service.dart';
+import '../postreader/image_detail_screen.dart';
+import '../../upload/service/upload_service.dart';
 import 'dart:ui' as ui;
 import 'package:super_editor/super_editor.dart';
 import 'dart:math' as math;
@@ -551,17 +552,6 @@ class _PageViewImageComponentState extends State<PageViewImageComponent>
         (widget.dragService as Listenable).addListener(_onDragServiceChanged);
       }
     }
-    assert(() {
-      debugPrint(
-        '[ImgLife][PageView] didUpdateWidget: nodeId=${widget.nodeId}, urlsChanged=$urlsChanged, oldCount=${oldWidget.imageUrls.length}, newCount=${widget.imageUrls.length}',
-      );
-      if (urlsChanged) {
-        debugPrint(
-          '[ImgLife][PageView] urls(old)=${oldWidget.imageUrls}\n[ImgLife][PageView] urls(new)=${widget.imageUrls}',
-        );
-      }
-      return true;
-    }());
   }
 
   void _onDragServiceChanged() {
@@ -740,12 +730,19 @@ class _PageViewImageComponentState extends State<PageViewImageComponent>
     if (_wasSpoilerVisible &&
         !isSpoilerFlag &&
         _scatterCtrl.status != AnimationStatus.forward) {
-      _scatterActive = true;
-      _scatterCtrl
-        ..reset()
-        ..forward();
+      _wasSpoilerVisible = isSpoilerFlag;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _scatterActive = true;
+        });
+        _scatterCtrl
+          ..reset()
+          ..forward();
+      });
+    } else {
+      _wasSpoilerVisible = isSpoilerFlag;
     }
-    _wasSpoilerVisible = isSpoilerFlag;
 
     final theme = Theme.of(context).colorScheme;
     return RepaintBoundary(
@@ -793,29 +790,39 @@ class _PageViewImageComponentState extends State<PageViewImageComponent>
                           });
                         }
                       }
-                    : null,
-                onLongPressStart: widget.isEditing && widget.dragService != null
+                    : (!widget.isEditing
+                          ? () {
+                              // 🎯 보기 모드: 스포일러가 있으면 해제, 없으면 자세히 보기
+                              if (isSpoilerFlag) {
+                                context
+                                    .read<NodeComponentService>()
+                                    .setSpoiler(widget.nodeId, false);
+                              } else {
+                                ImageDetailScreen.push(
+                                  context,
+                                  imageUrls: List.from(widget.imageUrls),
+                                  initialIndex: _currentPage,
+                                );
+                              }
+                            }
+                          : null),
+                onLongPressStart: widget.isEditing &&
+                        widget.dragService != null &&
+                        !isUploading
                     ? (details) {
-                        // 🎯 키보드 내리기 + 포커스 해제 (드래그 시작 시)
                         FocusManager.instance.primaryFocus?.unfocus();
                         FocusScope.of(context).unfocus();
-
-                        // 이미지 서비스 확인
                         final imageService = context
                             .read<NodeComponentService>();
                         final isPageViewSelected =
                             imageService.selectedImageId == widget.nodeId;
-
                         if (isPageViewSelected) {
-                          // 선택되어 있으면 전체 PageView를 드래그
                           widget.dragService?.startDrag(
                             widget.nodeId,
                             context,
                             details.globalPosition,
                           );
                         } else {
-                          // 선택 안 되어 있으면 현재 페이지 인덱스를 찾아 분리 정보 설정
-                          // 🎯 중요: setSplitPageViewInfo를 먼저 호출해야 _extractImageUrl에서 올바른 이미지를 사용할 수 있음
                           final pageIndex = _currentPage;
                           widget.dragService?.setSplitPageViewInfo(
                             widget.nodeId,
@@ -830,7 +837,9 @@ class _PageViewImageComponentState extends State<PageViewImageComponent>
                       }
                     : null,
                 onLongPressMoveUpdate:
-                    widget.isEditing && widget.dragService != null
+                    widget.isEditing &&
+                            widget.dragService != null &&
+                            !isUploading
                     ? (details) {
                         widget.dragService?.updateDrag(
                           details.globalPosition,
@@ -838,10 +847,11 @@ class _PageViewImageComponentState extends State<PageViewImageComponent>
                         );
                       }
                     : null,
-                onLongPressEnd: widget.isEditing && widget.dragService != null
+                onLongPressEnd: widget.isEditing &&
+                        widget.dragService != null &&
+                        !isUploading
                     ? (_) {
                         widget.dragService?.endDrag();
-                        // 🎯 드래그 종료 시 선택 해제
                         context.read<NodeComponentService>().selectNode(null);
                         widget.dragService?.invalidateNodeRectCache();
                       }

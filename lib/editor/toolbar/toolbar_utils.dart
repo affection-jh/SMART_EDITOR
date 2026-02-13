@@ -195,37 +195,83 @@ Color? getCurrentHighlightColor(TextStylingService stylingService) {
   return null; // 형광펜이 없으면 null
 }
 
-/// 현재 폰트 사이즈 가져오기
-double getCurrentFontSize(TextStylingService stylingService) {
+/// 선택 영역에 등장하는 서로 다른 폰트 사이즈 집합 (mixed 여부 판단용)
+Set<double> _getFontSizesInSelection(TextStylingService stylingService) {
   final selection = stylingService.composer.selection;
-  double? fontSize;
+  final sizes = <double>{};
+  if (selection == null || selection.isCollapsed) return sizes;
 
-  // 선택이 없거나 커서만 있을 때: preferences에서 조회
-  if (selection == null || selection.isCollapsed) {
-    final current = stylingService.composer.preferences.currentAttributions;
-    for (final attr in current) {
-      if (attr is FontSizeAttribution) {
-        fontSize = attr.fontSize;
-        break;
-      }
-    }
-  } else {
-    final node = stylingService.editor.document.getNodeById(
-      selection.base.nodeId,
-    );
-    if (node is TextNode) {
-      final position = selection.base.nodePosition as TextNodePosition;
-      final attributions = node.text.getAllAttributionsAt(position.offset);
+  final startNode = stylingService.editor.document.getNodeById(
+    selection.base.nodeId,
+  );
+  final endNode = stylingService.editor.document.getNodeById(
+    selection.extent.nodeId,
+  );
+  if (startNode is! TextNode || endNode is! TextNode) return sizes;
 
-      for (final attribution in attributions) {
-        if (attribution is FontSizeAttribution) {
-          fontSize = attribution.fontSize;
+  final startPos = selection.base.nodePosition as TextNodePosition;
+  final endPos = selection.extent.nodePosition as TextNodePosition;
+
+  void collectFromNode(TextNode node, int startOffset, int endOffset) {
+    for (final i in _sampleOffsets(startOffset, endOffset)) {
+      double? size;
+      for (final a in node.text.getAllAttributionsAt(i)) {
+        if (a is FontSizeAttribution) {
+          size = a.fontSize;
           break;
         }
       }
+      sizes.add(size ?? EditorConfig.defaultBodyFontSize);
     }
   }
 
+  if (startNode.id == endNode.id) {
+    collectFromNode(startNode, startPos.offset, endPos.offset);
+  } else {
+    final startIndex = stylingService.editor.document.getNodeIndexById(
+      startNode.id,
+    );
+    final endIndex = stylingService.editor.document.getNodeIndexById(
+      endNode.id,
+    );
+    for (int i = startIndex; i <= endIndex; i++) {
+      final node = stylingService.editor.document.getNodeAt(i);
+      if (node is TextNode) {
+        final startOffset = i == startIndex ? startPos.offset : 0;
+        final endOffset = i == endIndex
+            ? endPos.offset
+            : node.text.text.length;
+        collectFromNode(node, startOffset, endOffset);
+      }
+    }
+  }
+  return sizes;
+}
+
+/// 현재 폰트 사이즈 가져오기. 선택 영역에 서로 다른 크기가 섞여 있으면 null(mixed) 반환.
+double? getCurrentFontSize(TextStylingService stylingService) {
+  final selection = stylingService.composer.selection;
+
+  if (selection != null && !selection.isCollapsed) {
+    final sizes = _getFontSizesInSelection(stylingService);
+    if (sizes.isEmpty) return EditorConfig.defaultBodyFontSize;
+    if (sizes.length > 1) return null; // mixed
+    return sizes.single;
+  }
+
+  double? fontSize;
+  final current = stylingService.composer.preferences.currentAttributions;
+  for (final attr in current) {
+    if (attr is FontSizeAttribution) {
+      fontSize = attr.fontSize;
+      break;
+    }
+  }
+  // 🎯 전체 선택 후 삭제 시 applyLastSelectionFontSizeWhenCollapsed가 globalFontSize는 19로 두는데
+  // preferences 반영/캐시 타이밍 때문에 툴바만 16으로 보이는 경우 방지: globalFontSize를 fallback으로 사용
+  if (fontSize == null && stylingService.globalFontSize != null) {
+    fontSize = stylingService.globalFontSize;
+  }
   return fontSize ?? EditorConfig.defaultBodyFontSize;
 }
 

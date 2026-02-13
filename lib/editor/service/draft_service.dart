@@ -11,6 +11,7 @@ import '../../editor/component/divider_component.dart';
 import '../../editor/component/link_component.dart';
 import '../../editor/component/pageview_image_component.dart';
 import '../../editor/component/row_image_component.dart';
+import '../../editor/config/editor_config.dart';
 import '../../editor/config/emum_config.dart';
 import '../../editor/data/draft.dart';
 import '../../editor/service/document_restore_service.dart';
@@ -30,6 +31,8 @@ class DraftService {
   static const String _autoDraftKey = 'auto_draft';
 
   /// 임시저장 저장
+  ///
+  /// [networkMode]가 false이면 네트워크 업로드 검사를 스킵하고 로컬 경로 그대로 저장(오프라인 임시저장).
   Future<String> saveDraft({
     required EditorService editorService,
     required String title,
@@ -37,6 +40,7 @@ class DraftService {
     required AccessLevel visibility,
     String? existingDraftId,
     dynamic textStylingService,
+    bool networkMode = true,
   }) async {
     try {
       if (title.trim().isEmpty) {
@@ -47,11 +51,11 @@ class DraftService {
       final draftId = existingDraftId ?? _generateUuidDraftId();
       final now = DateTime.now().toUtc();
 
-      // 문서 내용만 추출 (DraftData 기반)
+      // networkMode가 false면 업로드 검사 스킵(로컬 이미지 경로 유지)
       final content = PostExporter.exportToMap(
         editorService: editorService,
-        forPublishing: true,
-        allowPartialUpload: false,
+        forPublishing: networkMode,
+        allowPartialUpload: !networkMode,
         textStylingService: textStylingService,
       );
 
@@ -122,6 +126,7 @@ class DraftService {
       );
 
       await prefs.setString(_autoDraftKey, json.encode(draftData.toJson()));
+      debugPrint('[DraftService] ✅ 자동저장 완료 (draftId: $draftId, title: ${title.isEmpty ? "(빈 제목)" : title})');
       return draftId;
     } catch (e, stackTrace) {
       if (e is StateError && e.message.contains('업로드')) {
@@ -232,6 +237,7 @@ class DraftService {
 
       editorService.saveInitialStateSync();
       editorService.markSavedSnapshot();
+      editorService.requestEditorLayoutRefresh();
 
       // 전역 폰트 사이즈 복원
       if (textStylingService != null) {
@@ -253,6 +259,47 @@ class DraftService {
       debugPrint('[DraftService] Error loading draft: $e');
       return null;
     }
+  }
+
+  /// 빈 문서로 교체 (새 글로 작성 시 - 화면 이동 없이 에디터만 교체)
+  Future<void> loadEmptyDocument({
+    required EditorService editorService,
+    NodeComponentService? nodeComponentService,
+    dynamic dragService,
+  }) async {
+    final emptyDoc = MutableDocument(
+      nodes: [
+        ParagraphNode(
+          id: Editor.createNodeId(),
+          text: AttributedText(''),
+          metadata: <String, dynamic>{
+            'textAlign': 'left',
+            EditorConfig.titleNodeMetadataKey: true,
+          },
+        ),
+      ],
+    );
+
+    editorService.editor.composer.clearSelection();
+    nodeComponentService?.clearSelection();
+    nodeComponentService?.clearHighlightedSelection();
+    editorService.clearHistory();
+
+    if (dragService != null) {
+      (dragService as dynamic).invalidateNodeRectCache();
+    }
+
+    await _replaceDocumentSafely(editorService, emptyDoc);
+    editorService.registerAllSpecialNodes();
+    editorService.ensureTrailingParagraphAfterLastSpecialNode();
+
+    if (dragService != null) {
+      (dragService as dynamic).invalidateNodeRectCache();
+    }
+
+    editorService.saveInitialStateSync();
+    editorService.markSavedSnapshot();
+    editorService.requestEditorLayoutRefresh();
   }
 
   /// 자동저장 불러오기
@@ -291,6 +338,7 @@ class DraftService {
 
       editorService.saveInitialStateSync();
       editorService.markSavedSnapshot();
+      editorService.requestEditorLayoutRefresh();
 
       // 전역 폰트 사이즈 복원
       if (textStylingService != null) {
@@ -443,7 +491,10 @@ class DraftService {
         ParagraphNode(
           id: '1',
           text: AttributedText(''),
-          metadata: {'textAlign': 'center'},
+          metadata: {
+            'textAlign': 'left',
+            EditorConfig.titleNodeMetadataKey: true,
+          },
         ),
       );
 
@@ -452,7 +503,7 @@ class DraftService {
         ParagraphNode(
           id: '2',
           text: AttributedText(''),
-          metadata: {'textAlign': 'center'},
+          metadata: {'textAlign': 'left'},
         ),
       );
     } catch (e) {
@@ -845,7 +896,7 @@ class DraftManager {
         if (mounted) {
           await DialogUtils.showInfoDialog(
             context,
-            title: context.tr('editor_enter_content_first'),
+            title: context.tr('editor_content_required'),
             message: context.tr('editor_body_required'),
           );
         }

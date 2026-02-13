@@ -14,11 +14,12 @@ import '../../editor/config/emum_config.dart';
 import '../../editor/service/drag_service.dart';
 import '../../editor/service/node_component_service.dart';
 import '../../media/screens/group_image_layout_screen.dart';
-import '../../upload/upload_service_interface.dart';
-import '../../upload/upload_service.dart';
-import '../../upload/types/upload_types.dart';
+import '../../upload/service/upload_service_interface.dart';
+import '../../upload/service/upload_service.dart';
+import '../../upload/core/upload_types.dart';
 import '../../editor/config/editor_config.dart' as NodeTypeChecker;
 import '../../editor/component/clip_component.dart';
+import '../../editor/utils/list_paragraph_meta.dart';
 import 'package:super_editor/super_editor.dart';
 
 /// 특수 노드 정보 저장 구조체
@@ -293,6 +294,13 @@ class EditorService extends ChangeNotifier {
   ///   (예: 외부에서 document.deleteNode를 직접 호출), 그 경우를 위해 "직접 호출" API를 제공한다.
   void cancelAndPurgeIfUploading(Set<String> candidateIds) {
     _cancelAndPurgeUploadingRefs(candidateIds);
+  }
+
+  /// ✅ 업로드 실패 등으로 노드를 삭제할 때, undo/redo 히스토리에서도 제거.
+  /// - 실패한 노드가 undo로 다시 등장하는 문제 방지
+  void purgeNodeIdsFromHistory(Set<String> nodeIds) {
+    if (nodeIds.isEmpty) return;
+    _purgeNodeIdsFromHistoryStacks(nodeIds);
   }
 
   void _stashPendingUploadUrl({
@@ -691,16 +699,12 @@ class EditorService extends ChangeNotifier {
     final selection = ed.composer.selection;
     if (selection == null || selection.isCollapsed) return null;
 
-    // ✅ 특수 노드가 포함된 범위 선택 삭제만 커스텀 커맨드로 가로챈다.
-    //
-    // IME(한글) 조합 중에는 조합 문자열 갱신을 위해 DeleteSelectionRequest가 자주 발생한다.
-    // 이를 특수노드 커맨드로 가로채면 saveHistoryBeforeDelete/flush/배치삭제 after-state 저장이
-    // 과도하게 실행되어 조합 중간 상태가 히스토리에 쌓이고 undo가 깨질 수 있다.
+    // ✅ 범위 선택 삭제는 텍스트만 있든 특수 노드가 포함되든 동일한 커맨드로 처리.
+    // (커서 정렬 유지 ensureParagraphAlignmentForNodeId 등 동일 경로 적용)
     final coveredSpecialNodeIds = _getSpecialNodeIdsCoveredBySelection(
       ed.document,
       selection,
     );
-    if (coveredSpecialNodeIds.isEmpty) return null;
 
     _logSelectionDeletionDebug(
       '[EditorService] 🧹 Intercept DeleteSelectionRequest: affinity=${request.affinity}, selection=$selection, coveredSpecialNodeIds=$coveredSpecialNodeIds',
@@ -750,12 +754,11 @@ class EditorService extends ChangeNotifier {
       return null;
     }
 
-    // "보라색 하이라이트" 기준으로 포함된 특수노드 계산 (없을 수도 있음)
+    // "보라색 하이라이트" 기준으로 포함된 특수노드 계산 (없으면 빈 집합, 텍스트만 있을 때도 동일 커맨드로 처리)
     final coveredSpecialNodeIds = _getSpecialNodeIdsCoveredBySelection(
       ed.document,
       selectionForDeletion,
     );
-    if (coveredSpecialNodeIds.isEmpty) return null;
 
     _logSelectionDeletionDebug(
       '[EditorService] 🧹 Intercept DeleteContentRequest: range=$range, selection=$selectionForDeletion, coveredSpecialNodeIds=$coveredSpecialNodeIds',
@@ -783,6 +786,21 @@ class EditorService extends ChangeNotifier {
   // ignore: prefer_function_declarations_over_variables
   late final EditRequestHandler _deletePreviousDividerOnBackspaceHandler =
       (ed, request) {
+        // 🎯 DeleteContentRequest: 데스크톱/일부 IME에서 백스페이스
+        // 🎯 DeleteUpstreamAtBeginningOfNodeRequest: 모바일 IME에서 노드 시작 백스페이스
+        //    (프리픽스 문단 포함) → 둘 다 처리해야 디바이더 삭제가 항상 동작함
+        if (request is DeleteUpstreamAtBeginningOfNodeRequest) {
+          final node = request.node;
+          final idx = ed.document.getNodeIndexById(node.id);
+          if (idx <= 0) return null;
+          final prevNode = ed.document.getNodeAt(idx - 1);
+          if (prevNode is! DividerNode) return null;
+          return _DeletePreviousDividerOnBackspaceCommand(
+            dividerNodeId: prevNode.id,
+            caretNodeId: node.id,
+            saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+          );
+        }
         if (request is! DeleteContentRequest) return null;
 
         // - 다음 문단의 caret이 맨 앞(offset 0)일 때 Backspace를 누르면
@@ -806,6 +824,151 @@ class EditorService extends ChangeNotifier {
           caretNodeId: extent.nodeId,
           saveHistoryBeforeDelete: saveHistoryBeforeDelete,
         );
+      };
+
+  // 🎯 빈 리스트 문단(번호/불릿/체크리스트)에서 Backspace 시 일반 문단으로 전환 (노드 삭제 X)
+  // DeleteContentRequest(백스페이스)와 DeleteSelectionRequest(백스페이스) 둘 다 처리
+  EditCommand? _tryClearEmptyListParagraphOnBackspace(Editor ed) {
+    final sel = ed.composer.selection;
+    if (sel == null || !sel.isCollapsed) return null;
+
+    final extent = sel.extent;
+    final nodePos = extent.nodePosition;
+    if (nodePos is! TextNodePosition) return null;
+    if (nodePos.offset != 0) return null;
+
+    final node = ed.document.getNodeById(extent.nodeId);
+    if (node is! ParagraphNode) return null;
+    if (!ListParagraphMeta.isListParagraph(node.metadata)) return null;
+
+    final nodeIndex = ed.document.getNodeIndexById(node.id);
+    // ✅ 디바이더 바로 아래에서는 "리스트 해제"보다 "디바이더 삭제"가 우선되도록 넘긴다.
+    if (nodeIndex > 0) {
+      final prev = ed.document.getNodeAt(nodeIndex - 1);
+      if (prev is DividerNode) return null;
+    }
+
+    return _ClearEmptyListParagraphOnBackspaceCommand(
+      paragraphNodeId: node.id,
+      saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+      // ReplaceNodeRequest만으로는 프리픽스 UI 갱신이 누락되는 케이스가 있어,
+      // EditorService 리스너(Paragraph 컴포넌트 등)를 즉시 리빌드해서 반영한다.
+      onCleared: notifyListeners,
+    );
+  }
+
+  late final EditRequestHandler
+  _deleteEmptyListParagraphOnBackspaceHandler = (ed, request) {
+    // 맨 위(첫 번째) 노드에서 백스페이스 시 IME가 DeleteUpstreamAtBeginningOfNodeRequest를 보냄.
+    if (request is DeleteUpstreamAtBeginningOfNodeRequest) {
+      final node = request.node;
+      // ✅ 정책: 문단 맨 앞에서 backspace → 리스트/인용 프리픽스는 유지하지 않고 즉시 해제한다.
+      // (빈/비빈 상관없이 동일)
+      if (node is ParagraphNode && ListParagraphMeta.isListParagraph(node.metadata)) {
+        final idx = ed.document.getNodeIndexById(node.id);
+        if (idx > 0) {
+          final prev = ed.document.getNodeAt(idx - 1);
+          if (prev is DividerNode) {
+            // 디바이더 삭제가 먼저 실행되도록 넘김
+            return null;
+          }
+        }
+        return _ClearEmptyListParagraphOnBackspaceCommand(
+          paragraphNodeId: node.id,
+          saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+          onCleared: notifyListeners,
+        );
+      }
+
+      if (node is ParagraphNode && node.text.text.trim().isEmpty) {
+        final idx = ed.document.getNodeIndexById(node.id);
+
+        // ✅ 첫 노드의 "빈 리스트/인용"는 backspace 시 리스트 해제 (합칠 이전 문단이 없으므로)
+        if (idx == 0 && ListParagraphMeta.isListParagraph(node.metadata)) {
+          return _ClearEmptyListParagraphOnBackspaceCommand(
+            paragraphNodeId: node.id,
+            saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+            onCleared: notifyListeners,
+          );
+        }
+
+        // ✅ 일부 IME(iOS 등)에서 "빈 문단에서 이전 줄로 합치기"가
+        // CombineParagraphsRequest가 아니라 DeleteUpstreamAtBeginningOfNodeRequest로 들어오는 경우가 있음.
+        // 기본 커맨드는 내부에서 composer.selection/layout에 의존하므로, selection 불일치/레이아웃 타이밍에 따라
+        // 병합이 누락되는 케이스가 남을 수 있어, 빈 문단에 한해 명시적으로 병합한다.
+        if (idx > 0) {
+          DocumentNode? nodeAbove = ed.document.getNodeBefore(node);
+
+          // ✅ "특수노드 바로 아래 빈 문단"에서 backspace:
+          // - 기본(super_editor) 커맨드는 component.isVisualSelectionSupported() 등에 따라
+          //   특수노드를 지워버리거나(원치 않음) 레이아웃 타이밍에 따라 누락될 수 있음.
+          // - 여기서는 명시적으로 "빈 문단만 삭제"하고 "커서는 특수노드 뒤"로 옮긴다.
+          if (nodeAbove != null && _isSpecialNode(nodeAbove)) {
+            return _DeleteEmptyParagraphAfterSpecialNodeCommand(
+              specialNodeId: nodeAbove.id,
+              emptyParagraphNodeId: node.id,
+              saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+            );
+          }
+
+          while (nodeAbove is BlockNode && !nodeAbove.isDeletable) {
+            nodeAbove = ed.document.getNodeBefore(nodeAbove);
+          }
+          if (nodeAbove is TextNode) {
+            return _MergeEmptyParagraphWithUpstreamTextNodeCommand(
+              upstreamNodeId: nodeAbove.id,
+              emptyParagraphNodeId: node.id,
+            );
+          }
+        }
+      }
+    }
+    // CombineParagraphsRequest는 가로채지 않음 → 빈 리스트 문단에서도 백스페이스 시 이전 줄과 정상 합침.
+    // (예전에는 빈 리스트만 일반 문단으로 전환하고 합치지 않아서, 그 다음부터 빈 줄에서 이전 줄로 안 넘어가는 문제 발생)
+    if (request is DeleteContentRequest) {
+      return _tryClearEmptyListParagraphOnBackspace(ed);
+    }
+    if (request is DeleteSelectionRequest) {
+      return _tryClearEmptyListParagraphOnBackspace(ed);
+    }
+    return null;
+  };
+
+  late final EditRequestHandler _insertNewlineInListParagraphHandler =
+      (ed, request) {
+        if (request is! InsertNewlineAtCaretRequest) return null;
+
+        final sel = ed.composer.selection;
+        if (sel == null || !sel.isCollapsed) return null;
+
+        final extent = sel.extent;
+        final nodePos = extent.nodePosition;
+        if (nodePos is! TextNodePosition &&
+            nodePos is! UpstreamDownstreamNodePosition) {
+          return null;
+        }
+
+        final node = ed.document.getNodeById(extent.nodeId);
+        if (node is! ParagraphNode) return null;
+        if (!ListParagraphMeta.isListParagraph(node.metadata)) return null;
+
+        // 빈 리스트/인용 문단에서 Enter → 새 문단 삽입 대신 현재 문단만 일반 문단으로 전환
+        if (node.text.text.trim().isEmpty) {
+          return _ClearEmptyListParagraphOnBackspaceCommand(
+            paragraphNodeId: node.id,
+            saveHistoryBeforeDelete: saveHistoryBeforeDelete,
+            // ReplaceNode 후 즉시 프리픽스 UI 반영 (범프/리마운트 금지)
+            onCleared: notifyListeners,
+          );
+        }
+
+        // 인용은 Enter 시 승계 안 함 → 기본 newline으로 일반 문단 삽입
+        if (node.metadata[ListParagraphMeta.listType] ==
+            ListParagraphMeta.typeQuote) {
+          return null;
+        }
+
+        return _InsertNewlineInListParagraphCommand(request.newNodeId);
       };
 
   EditorService({
@@ -845,6 +1008,19 @@ class EditorService extends ChangeNotifier {
         0,
         _deletePreviousDividerOnBackspaceHandler,
       );
+    }
+    if (!editor.requestHandlers.contains(
+      _deleteEmptyListParagraphOnBackspaceHandler,
+    )) {
+      editor.requestHandlers.insert(
+        0,
+        _deleteEmptyListParagraphOnBackspaceHandler,
+      );
+    }
+    if (!editor.requestHandlers.contains(
+      _insertNewlineInListParagraphHandler,
+    )) {
+      editor.requestHandlers.insert(0, _insertNewlineInListParagraphHandler);
     }
 
     if (enableInitialStateSave) {
@@ -1715,6 +1891,17 @@ class EditorService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 🎯 문서 교체 후 UI 즉시 갱신 (임시저장 불러오기 등)
+  /// DocumentLayout 재생성으로 SuperEditor가 새 문서를 표시하도록 한다.
+  void requestEditorLayoutRefresh() {
+    if (_isDisposed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isDisposed) {
+        _historyRestoreVersion.value++;
+      }
+    });
+  }
+
   /// 🎯 초기 상태를 동기적으로 저장 (임시저장 불러올 때 사용)
   /// 비동기로 실행되면 불러온 직후 노드 삭제 시 히스토리가 제대로 저장되지 않음
   void saveInitialStateSync() {
@@ -2059,6 +2246,29 @@ class EditorService extends ChangeNotifier {
 
       debugPrint('[EditorService] NodeRemovedEvent: nodeId=$removedNodeId');
 
+      // ✅ 텍스트만 전체 선택 후 백스페이스 시 문단이 병합/삭제되면 NodeRemovedEvent가 primary가 됨.
+      // 삭제 후 커서가 있는 문단 정렬 보정 (프레임 후 실행)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_isDisposed && document.nodeCount > 0) {
+          final sel = editor.composer.selectionNotifier.value;
+          final nodeId = sel?.extent.nodeId;
+          if (nodeId != null && nodeId.isNotEmpty) {
+            _runRecoveryOperation(() {
+              _ensureParagraphAlignmentForNodeId(nodeId);
+            });
+            notifyListeners();
+          } else {
+            final first = document.getNodeAt(0);
+            if (first != null) {
+              _runRecoveryOperation(() {
+                _ensureParagraphAlignmentForNodeId(first.id);
+              });
+              notifyListeners();
+            }
+          }
+        }
+      });
+
       // ✅ 정책 변경: 노드 삭제 시 업로드/압축을 강제로 취소하지 않는다.
       // - 삭제된 노드는 refId 기반 가드(예: "업로드 중 미디어") 검사에서 자동으로 제외된다.
       // - 네트워크/리소스 최적화보다, 히스토리/복원/흐름 단순화를 우선한다.
@@ -2350,6 +2560,32 @@ class EditorService extends ChangeNotifier {
 
     if (primaryChange is TextInsertionEvent ||
         primaryChange is TextDeletedEvent) {
+      // ✅ 텍스트만 있을 때 전체 선택 후 백스페이스 시 기본 DeleteSelectionCommand만 실행되며
+      // ensureParagraphAlignmentForNodeId가 호출되지 않아 정렬이 풀리는 문제 보정.
+      // selection 갱신이 이벤트보다 늦을 수 있으므로 프레임 후에 보정 실행.
+      if (primaryChange is TextDeletedEvent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_isDisposed && document.nodeCount > 0) {
+            final sel = editor.composer.selectionNotifier.value;
+            final nodeId = sel?.extent.nodeId;
+            if (nodeId != null && nodeId.isNotEmpty) {
+              _runRecoveryOperation(() {
+                _ensureParagraphAlignmentForNodeId(nodeId);
+              });
+              notifyListeners();
+            } else {
+              // 커서 없으면 첫 문단이라도 정렬 보정
+              final first = document.getNodeAt(0);
+              if (first != null) {
+                _runRecoveryOperation(() {
+                  _ensureParagraphAlignmentForNodeId(first.id);
+                });
+                notifyListeners();
+              }
+            }
+          }
+        });
+      }
       // 본문 텍스트 변경으로 UI 갱신 통지
       notifyListeners(); // 🎯 한 번만 호출
       return;
@@ -3153,9 +3389,7 @@ class EditorService extends ChangeNotifier {
       return;
     }
     if (targetNode == null) {
-      debugPrint(
-        '[EditorService] ❌ PageView→Row 병합 실패: 타겟 없음 (id=$targetId)',
-      );
+      debugPrint('[EditorService] ❌ PageView→Row 병합 실패: 타겟 없음 (id=$targetId)');
       return;
     }
     // split 대상은 인덱스가 아니라 URL로 고정하는 게 안전하다 (드래그 중 비동기 업데이트로 인덱스가 변할 수 있음)
@@ -3180,6 +3414,7 @@ class EditorService extends ChangeNotifier {
           u.startsWith('file://') ||
           u.startsWith('/');
     }
+
     if (!_isMergeableImageUrl(resolvedUrl)) {
       debugPrint(
         '[EditorService] ❌ PageView→Row 병합 스킵: URL 병합 불가 (url=$resolvedUrl)',
@@ -3188,12 +3423,15 @@ class EditorService extends ChangeNotifier {
     }
 
     final pageViewMeta = pageViewNode.metadata;
-    final splitImageMetadata =
-        _filterMetadataForUrls(pageViewMeta, [resolvedUrl]);
+    final splitImageMetadata = _filterMetadataForUrls(pageViewMeta, [
+      resolvedUrl,
+    ]);
     final remainingUrls = List<String>.from(pageViewNode.imageUrls)
       ..removeAt(resolvedIndex);
-    final remainingMetadata =
-        _filterMetadataForUrls(pageViewMeta, remainingUrls);
+    final remainingMetadata = _filterMetadataForUrls(
+      pageViewMeta,
+      remainingUrls,
+    );
 
     final requests = <EditRequest>[];
 
@@ -3208,7 +3446,8 @@ class EditorService extends ChangeNotifier {
       final rowMeta = targetNode.metadata;
       Map<String, Map<String, dynamic>> existingCommentInfo = {};
       try {
-        final commentInfo = rowMeta['imageCommentInfo'] as Map<String, dynamic>?;
+        final commentInfo =
+            rowMeta['imageCommentInfo'] as Map<String, dynamic>?;
         if (commentInfo != null) {
           existingCommentInfo = commentInfo.map(
             (k, v) => MapEntry(k, (v as Map).cast<String, dynamic>()),
@@ -3220,7 +3459,8 @@ class EditorService extends ChangeNotifier {
       );
       final ci = splitImageMetadata['imageCommentInfo'] as Map?;
       final urlEntry = ci?[resolvedUrl];
-      final mediaId = (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
+      final mediaId =
+          (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
           splitImageMetadata['mediaId']?.toString();
       if (mediaId != null && mediaId.isNotEmpty) {
         newImageCommentInfo[resolvedUrl] = {
@@ -3231,26 +3471,32 @@ class EditorService extends ChangeNotifier {
       }
       final metadata = <String, dynamic>{
         ...rowMeta,
-        if (newImageCommentInfo.isNotEmpty) 'imageCommentInfo': newImageCommentInfo,
+        if (newImageCommentInfo.isNotEmpty)
+          'imageCommentInfo': newImageCommentInfo,
       };
       final updatedRow = targetNode.copyWith(
         imageUrls: newImageUrls,
         metadata: metadata,
       );
-      requests.add(ReplaceNodeRequest(existingNodeId: targetId, newNode: updatedRow));
+      requests.add(
+        ReplaceNodeRequest(existingNodeId: targetId, newNode: updatedRow),
+      );
     } else if (targetNode is ImageNode) {
       if (!_isMergeableImageUrl(targetNode.imageUrl)) return;
       final targetUrl = targetNode.imageUrl;
-      final List<String> imageUrls =
-          isFromLeft ? [resolvedUrl, targetUrl] : [targetUrl, resolvedUrl];
+      final List<String> imageUrls = isFromLeft
+          ? [resolvedUrl, targetUrl]
+          : [targetUrl, resolvedUrl];
       final imageCommentInfo = <String, Map<String, dynamic>>{};
       final splitCi = splitImageMetadata['imageCommentInfo'] as Map?;
       final splitUrlEntry = splitCi?[resolvedUrl];
-      final splitMediaId = (splitUrlEntry is Map
+      final splitMediaId =
+          (splitUrlEntry is Map
               ? splitUrlEntry['mediaId']?.toString()
               : null) ??
           splitImageMetadata['mediaId']?.toString();
-      final targetMeta = (targetNode as dynamic).metadata as Map<String, dynamic>?;
+      final targetMeta =
+          (targetNode as dynamic).metadata as Map<String, dynamic>?;
       final targetMediaId = targetMeta?['mediaId']?.toString();
       if (splitMediaId != null && splitMediaId.isNotEmpty) {
         imageCommentInfo[resolvedUrl] = {
@@ -3266,7 +3512,10 @@ class EditorService extends ChangeNotifier {
           'commentCount': 0,
         };
       }
-      final mergedMetadata = _mergeImageMetadata([splitImageMetadata, targetMeta]);
+      final mergedMetadata = _mergeImageMetadata([
+        splitImageMetadata,
+        targetMeta,
+      ]);
       final metadata = <String, dynamic>{
         if (imageCommentInfo.isNotEmpty) 'imageCommentInfo': imageCommentInfo,
         ...mergedMetadata,
@@ -3277,11 +3526,11 @@ class EditorService extends ChangeNotifier {
         spacing: 8.0,
         metadata: metadata.isNotEmpty ? metadata : null,
       );
-      requests.add(ReplaceNodeRequest(existingNodeId: targetId, newNode: newRowNode));
-    } else {
-      debugPrint(
-        '[EditorService] ❌ PageView→Row 병합 실패: 타겟이 Row/Image 아님',
+      requests.add(
+        ReplaceNodeRequest(existingNodeId: targetId, newNode: newRowNode),
       );
+    } else {
+      debugPrint('[EditorService] ❌ PageView→Row 병합 실패: 타겟이 Row/Image 아님');
       return;
     }
 
@@ -3293,10 +3542,12 @@ class EditorService extends ChangeNotifier {
         imageUrls: remainingUrls,
         metadata: remainingMetadata.isNotEmpty ? remainingMetadata : null,
       );
-      requests.add(ReplaceNodeRequest(
-        existingNodeId: pageViewId,
-        newNode: updatedPageView,
-      ));
+      requests.add(
+        ReplaceNodeRequest(
+          existingNodeId: pageViewId,
+          newNode: updatedPageView,
+        ),
+      );
     }
 
     _isExecutingHistory = true;
@@ -3352,16 +3603,21 @@ class EditorService extends ChangeNotifier {
           u.startsWith('file://') ||
           u.startsWith('/');
     }
+
     if (!_isMergeableImageUrl(resolvedUrl)) return;
 
     if (targetNode is ImageRowNode && targetNode.imageUrls.length >= 3) return;
 
     final sourceMeta = sourceNode.metadata;
-    final splitImageMetadata = _filterMetadataForUrls(sourceMeta, [resolvedUrl]);
+    final splitImageMetadata = _filterMetadataForUrls(sourceMeta, [
+      resolvedUrl,
+    ]);
     final remainingUrls = List<String>.from(sourceNode.imageUrls)
       ..removeAt(resolvedIndex);
-    final remainingSourceMetadata =
-        _filterMetadataForUrls(sourceMeta, remainingUrls);
+    final remainingSourceMetadata = _filterMetadataForUrls(
+      sourceMeta,
+      remainingUrls,
+    );
 
     final requests = <EditRequest>[];
 
@@ -3386,12 +3642,14 @@ class EditorService extends ChangeNotifier {
           );
         }
       } catch (_) {}
-      final newCommentInfo =
-          Map<String, Map<String, dynamic>>.from(existingCommentInfo);
+      final newCommentInfo = Map<String, Map<String, dynamic>>.from(
+        existingCommentInfo,
+      );
 
       final ci = splitImageMetadata['imageCommentInfo'] as Map?;
       final urlEntry = ci?[resolvedUrl];
-      final mediaId = (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
+      final mediaId =
+          (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
           splitImageMetadata['mediaId']?.toString();
       if (mediaId != null && mediaId.isNotEmpty) {
         newCommentInfo[resolvedUrl] = {
@@ -3417,15 +3675,16 @@ class EditorService extends ChangeNotifier {
     } else if (targetNode is ImageNode) {
       if (!_isMergeableImageUrl(targetNode.imageUrl)) return;
       final targetUrl = targetNode.imageUrl;
-      final urls =
-          isFromLeft ? <String>[resolvedUrl, targetUrl] : <String>[targetUrl, resolvedUrl];
+      final urls = isFromLeft
+          ? <String>[resolvedUrl, targetUrl]
+          : <String>[targetUrl, resolvedUrl];
 
       final imageCommentInfo = <String, Map<String, dynamic>>{};
       final ci = splitImageMetadata['imageCommentInfo'] as Map?;
       final urlEntry = ci?[resolvedUrl];
       final splitMediaId =
           (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
-              splitImageMetadata['mediaId']?.toString();
+          splitImageMetadata['mediaId']?.toString();
       final targetMeta =
           (targetNode as dynamic).metadata as Map<String, dynamic>?;
       final targetMediaId = targetMeta?['mediaId']?.toString();
@@ -3476,8 +3735,9 @@ class EditorService extends ChangeNotifier {
     } else {
       final updatedSource = sourceNode.copyWith(
         imageUrls: remainingUrls,
-        metadata:
-            remainingSourceMetadata.isNotEmpty ? remainingSourceMetadata : null,
+        metadata: remainingSourceMetadata.isNotEmpty
+            ? remainingSourceMetadata
+            : null,
       );
       requests.add(
         ReplaceNodeRequest(existingNodeId: rowId, newNode: updatedSource),
@@ -3784,9 +4044,7 @@ class EditorService extends ChangeNotifier {
     final rowNode = document.getNodeById(rowId);
     final pageViewNode = document.getNodeById(pageViewId);
     if (rowNode == null || rowNode is! ImageRowNode) {
-      debugPrint(
-        '[EditorService] ❌ Row→PageView 병합 실패: Row 없음 (id=$rowId)',
-      );
+      debugPrint('[EditorService] ❌ Row→PageView 병합 실패: Row 없음 (id=$rowId)');
       return;
     }
     if (pageViewNode == null || pageViewNode is! PageViewImageNode) {
@@ -3819,15 +4077,14 @@ class EditorService extends ChangeNotifier {
           u.startsWith('file://') ||
           u.startsWith('/');
     }
+
     if (!_isMergeableImageUrl(resolvedUrl)) return;
 
     final rowMeta = rowNode.metadata;
-    final splitImageMetadata =
-        _filterMetadataForUrls(rowMeta, [resolvedUrl]);
+    final splitImageMetadata = _filterMetadataForUrls(rowMeta, [resolvedUrl]);
     final remainingUrls = List<String>.from(rowNode.imageUrls)
       ..removeAt(resolvedIndex);
-    final remainingRowMetadata =
-        _filterMetadataForUrls(rowMeta, remainingUrls);
+    final remainingRowMetadata = _filterMetadataForUrls(rowMeta, remainingUrls);
 
     final pageViewMeta = pageViewNode.metadata;
     final newPageViewUrls = List<String>.from(pageViewNode.imageUrls);
@@ -3839,18 +4096,17 @@ class EditorService extends ChangeNotifier {
           pageViewMeta['imageCommentInfo'] as Map<String, dynamic>?;
       if (commentInfo != null) {
         for (final e in commentInfo.entries) {
-          existingCommentInfo[e.key] =
-              (e.value as Map).cast<String, dynamic>();
+          existingCommentInfo[e.key] = (e.value as Map).cast<String, dynamic>();
         }
       }
     } catch (_) {}
-    final newPageViewCommentInfo =
-        Map<String, Map<String, dynamic>>.from(existingCommentInfo);
+    final newPageViewCommentInfo = Map<String, Map<String, dynamic>>.from(
+      existingCommentInfo,
+    );
     final ci = splitImageMetadata['imageCommentInfo'] as Map?;
     final urlEntry = ci?[resolvedUrl];
-    final mediaId = (urlEntry is Map
-            ? urlEntry['mediaId']?.toString()
-            : null) ??
+    final mediaId =
+        (urlEntry is Map ? urlEntry['mediaId']?.toString() : null) ??
         splitImageMetadata['mediaId']?.toString();
     if (mediaId != null && mediaId.isNotEmpty) {
       newPageViewCommentInfo[resolvedUrl] = {
@@ -3859,8 +4115,10 @@ class EditorService extends ChangeNotifier {
         'commentCount': 0,
       };
     }
-    final mergedPageViewMeta =
-        _mergeImageMetadata([pageViewMeta, splitImageMetadata]);
+    final mergedPageViewMeta = _mergeImageMetadata([
+      pageViewMeta,
+      splitImageMetadata,
+    ]);
     final pageViewMetadata = <String, dynamic>{
       if (newPageViewCommentInfo.isNotEmpty)
         'imageCommentInfo': newPageViewCommentInfo,
@@ -3876,25 +4134,27 @@ class EditorService extends ChangeNotifier {
     if (remainingUrls.isEmpty) {
       requests.add(DeleteNodeRequest(nodeId: rowId));
     } else if (remainingUrls.length == 1) {
-      final singleMeta =
-          _filterMetadataForUrls(rowMeta, remainingUrls);
+      final singleMeta = _filterMetadataForUrls(rowMeta, remainingUrls);
       final singleNode = AppImageNode(
         id: rowId,
         imageUrl: remainingUrls.first,
         metadata: singleMeta.isNotEmpty ? singleMeta : null,
       );
-      requests.add(ReplaceNodeRequest(existingNodeId: rowId, newNode: singleNode));
+      requests.add(
+        ReplaceNodeRequest(existingNodeId: rowId, newNode: singleNode),
+      );
     } else {
       final updatedRow = rowNode.copyWith(
         imageUrls: remainingUrls,
         metadata: remainingRowMetadata.isNotEmpty ? remainingRowMetadata : null,
       );
-      requests.add(ReplaceNodeRequest(existingNodeId: rowId, newNode: updatedRow));
+      requests.add(
+        ReplaceNodeRequest(existingNodeId: rowId, newNode: updatedRow),
+      );
     }
-    requests.add(ReplaceNodeRequest(
-      existingNodeId: pageViewId,
-      newNode: updatedPageView,
-    ));
+    requests.add(
+      ReplaceNodeRequest(existingNodeId: pageViewId, newNode: updatedPageView),
+    );
 
     _isExecutingHistory = true;
     try {
@@ -4074,7 +4334,9 @@ class EditorService extends ChangeNotifier {
       url: url,
       title: title ?? '',
       description: description ?? '',
-      thumbnailUrl: thumbnailUrl ?? '',
+      thumbnailUrl: (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
+          ? thumbnailUrl
+          : '',
     );
     _insertComponentNodeAtNextLine(node);
   }
@@ -4103,6 +4365,144 @@ class EditorService extends ChangeNotifier {
     ]);
     // 🎯 링크 노드 업데이트를 히스토리에 저장
     _saveCurrentState(immediate: true);
+  }
+
+  /// 현재 선택된 문단(또는 지정 nodeId)을 리스트 타입으로 변환
+  void setParagraphListType(String? nodeId, String listType) {
+    final targetId = nodeId ?? _getFocusedParagraphNodeId();
+    if (targetId == null) return;
+
+    final node = document.getNodeById(targetId);
+    if (node == null || node is! ParagraphNode) return;
+
+    final meta = Map<String, dynamic>.from(node.metadata);
+    meta[ListParagraphMeta.listType] = listType;
+    if (listType == ListParagraphMeta.typeNumbered) {
+      meta[ListParagraphMeta.listIndex] = ListParagraphMeta.getListIndex(meta);
+    } else if (listType == ListParagraphMeta.typeChecklist) {
+      meta[ListParagraphMeta.checked] = false;
+    }
+
+    final updated = node.copyAndReplaceMetadata(meta);
+    editor.execute([
+      ReplaceNodeRequest(existingNodeId: targetId, newNode: updated),
+    ]);
+    notifyListeners();
+  }
+
+  /// 현재 커서 다음 위치에 해당 리스트 모드의 빈 문단을 삽입하고 커서를 그 문단으로 이동.
+  /// 빈 문단이면 교체만 (제목 노드는 제외 → 아랫줄에 새 리스트 삽입)
+  String? insertEmptyListParagraphAfterCaret(String listType) {
+    final idx = getEditingIndex();
+    if (idx < 0) return null;
+    final doc = editor.document;
+    final currentNode = doc.getNodeAt(idx);
+
+    // 빈 문단이면 치환만 (제목 제외)
+    if (currentNode is ParagraphNode && currentNode.text.text.trim().isEmpty) {
+      final isTitle =
+          currentNode.metadata[NodeTypeChecker.EditorConfig.titleNodeMetadataKey] == true;
+      if (!isTitle) {
+        setParagraphListType(currentNode.id, listType);
+        return currentNode.id;
+      }
+    }
+
+    final insertIndex = idx + 1;
+    if (insertIndex > doc.nodeCount) return null;
+
+    final align = _getInheritedParagraphAlignOrDefault(insertIndex);
+    final paragraphId = 'p_${DateTime.now().millisecondsSinceEpoch}';
+    final meta = <String, dynamic>{
+      'textAlign': align,
+      ListParagraphMeta.listType: listType,
+    };
+    if (listType == ListParagraphMeta.typeNumbered) {
+      meta[ListParagraphMeta.listIndex] = 1;
+    } else if (listType == ListParagraphMeta.typeChecklist) {
+      meta[ListParagraphMeta.checked] = false;
+    }
+
+    final newParagraph = ParagraphNode(
+      id: paragraphId,
+      text: AttributedText(''),
+      metadata: meta,
+    );
+
+    _userInsertedEmptyParagraphs.add(paragraphId);
+    // 한 번의 execute로 삽입 + 커서 이동까지 처리해 UI가 바로 반영되도록 함
+    editor.execute([
+      InsertNodeAtIndexRequest(nodeIndex: insertIndex, newNode: newParagraph),
+      ChangeSelectionRequest(
+        DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: paragraphId,
+            nodePosition: const TextNodePosition(offset: 0),
+          ),
+        ),
+        SelectionChangeType.placeCaret,
+        SelectionReason.userInteraction,
+      ),
+    ]);
+    _editorFocusNode?.requestFocus();
+    return paragraphId;
+  }
+
+  /// 리스트 문단을 일반 문단으로 변환
+  void clearParagraphListType(String? nodeId) {
+    final targetId = nodeId ?? _getFocusedParagraphNodeId();
+    if (targetId == null) return;
+
+    final node = document.getNodeById(targetId);
+    if (node == null || node is! ParagraphNode) return;
+
+    final meta = Map<String, dynamic>.from(node.metadata);
+    meta.remove(ListParagraphMeta.listType);
+    meta.remove(ListParagraphMeta.listIndex);
+    meta.remove(ListParagraphMeta.checked);
+
+    final updated = node.copyAndReplaceMetadata(meta);
+    editor.execute([
+      ReplaceNodeRequest(existingNodeId: targetId, newNode: updated),
+    ]);
+    notifyListeners();
+  }
+
+  String? _getFocusedParagraphNodeId() {
+    final sel = editor.composer.selection;
+    if (sel == null) return null;
+    // collapsed: extent, 비-collapsed: selection 시작(base) 문단 기준
+    final nodeId = sel.isCollapsed ? sel.extent.nodeId : sel.base.nodeId;
+    final node = document.getNodeById(nodeId);
+    return node is ParagraphNode ? node.id : null;
+  }
+
+  /// 현재 포커스된 문단의 리스트 타입 (없으면 null)
+  String? get currentParagraphListType {
+    final id = _getFocusedParagraphNodeId();
+    if (id == null) return null;
+    final node = document.getNodeById(id);
+    if (node is! ParagraphNode) return null;
+    return ListParagraphMeta.getListType(node.metadata);
+  }
+
+  /// 체크리스트 문단의 체크 상태 토글
+  void toggleParagraphChecklist(String nodeId) {
+    final node = document.getNodeById(nodeId);
+    if (node == null || node is! ParagraphNode) return;
+    final t = node.metadata[ListParagraphMeta.listType];
+    if (t != ListParagraphMeta.typeChecklist) return;
+
+    final meta = Map<String, dynamic>.from(node.metadata);
+    meta[ListParagraphMeta.checked] = !ListParagraphMeta.isChecked(
+      node.metadata,
+    );
+
+    final updated = node.copyAndReplaceMetadata(meta);
+    editor.execute([
+      ReplaceNodeRequest(existingNodeId: nodeId, newNode: updated),
+    ]);
+    notifyListeners();
   }
 
   /// 지정 인덱스에 빈 문단을 삽입하고 캐럿을 그 문단 앞으로 이동
@@ -5370,7 +5770,7 @@ class EditorService extends ChangeNotifier {
     }
   }
 
-  static const String _kDefaultParagraphAlign = 'center';
+  static const String _kDefaultParagraphAlign = 'left';
 
   /// ✅ 새로 삽입되는 문단/트레일링 문단의 textAlign이 비면,
   /// `CustomParagraphComponentBuilder`가 기본값(=left)으로 렌더링한다.
@@ -6160,5 +6560,181 @@ class _DeletePreviousDividerOnBackspaceCommand extends EditCommand {
     );
 
     executor.executeCommand(DeleteNodeCommand(nodeId: dividerNodeId));
+  }
+}
+
+/// 빈 리스트 문단(번호/불릿/체크리스트)에서 Backspace 시 일반 문단으로 전환
+class _ClearEmptyListParagraphOnBackspaceCommand extends EditCommand {
+  _ClearEmptyListParagraphOnBackspaceCommand({
+    required this.paragraphNodeId,
+    required this.saveHistoryBeforeDelete,
+    this.onCleared,
+  });
+
+  final String paragraphNodeId;
+  final VoidCallback saveHistoryBeforeDelete;
+  final VoidCallback? onCleared;
+
+  @override
+  HistoryBehavior get historyBehavior => HistoryBehavior.undoable;
+
+  @override
+  void execute(EditContext context, CommandExecutor executor) {
+    final doc = context.document;
+    final node = doc.getNodeById(paragraphNodeId);
+    if (node == null || node is! ParagraphNode) return;
+    if (!ListParagraphMeta.isListParagraph(node.metadata)) return;
+
+    saveHistoryBeforeDelete();
+
+    final meta = Map<String, dynamic>.from(node.metadata);
+    meta.remove(ListParagraphMeta.listType);
+    meta.remove(ListParagraphMeta.listIndex);
+    meta.remove(ListParagraphMeta.checked);
+
+    final updated = node.copyAndReplaceMetadata(meta);
+    executor.executeCommand(
+      ReplaceNodeCommand(existingNodeId: paragraphNodeId, newNode: updated),
+    );
+    onCleared?.call();
+  }
+}
+
+/// IME(backspace)가 DeleteUpstreamAtBeginningOfNodeRequest로 들어오는 환경에서,
+/// "빈 문단에서 이전 문단으로 커서 병합"이 누락되는 케이스를 보완하기 위한 명시적 병합 커맨드.
+class _MergeEmptyParagraphWithUpstreamTextNodeCommand extends EditCommand {
+  _MergeEmptyParagraphWithUpstreamTextNodeCommand({
+    required this.upstreamNodeId,
+    required this.emptyParagraphNodeId,
+  });
+
+  final String upstreamNodeId;
+  final String emptyParagraphNodeId;
+
+  @override
+  HistoryBehavior get historyBehavior => HistoryBehavior.undoable;
+
+  @override
+  void execute(EditContext context, CommandExecutor executor) {
+    final doc = context.document;
+    final upstream = doc.getNodeById(upstreamNodeId);
+    final empty = doc.getNodeById(emptyParagraphNodeId);
+    if (upstream is! TextNode) return;
+    if (empty is! TextNode) return;
+    if (empty.text.text.trim().isNotEmpty) return;
+
+    final upstreamLength = upstream.text.length;
+    executor
+      ..executeCommand(
+        CombineParagraphsCommand(
+          firstNodeId: upstreamNodeId,
+          secondNodeId: emptyParagraphNodeId,
+        ),
+      )
+      ..executeCommand(
+        ChangeSelectionCommand(
+          DocumentSelection.collapsed(
+            position: DocumentPosition(
+              nodeId: upstreamNodeId,
+              nodePosition: TextNodePosition(offset: upstreamLength),
+            ),
+          ),
+          SelectionChangeType.deleteContent,
+          SelectionReason.userInteraction,
+        ),
+      );
+  }
+}
+
+/// "특수노드 바로 아래 빈 문단"에서 backspace 시:
+/// - 특수노드는 유지
+/// - 빈 문단만 삭제
+/// - caret은 특수노드 뒤(downstream)에 둔다
+class _DeleteEmptyParagraphAfterSpecialNodeCommand extends EditCommand {
+  _DeleteEmptyParagraphAfterSpecialNodeCommand({
+    required this.specialNodeId,
+    required this.emptyParagraphNodeId,
+    required this.saveHistoryBeforeDelete,
+  });
+
+  final String specialNodeId;
+  final String emptyParagraphNodeId;
+  final VoidCallback saveHistoryBeforeDelete;
+
+  @override
+  HistoryBehavior get historyBehavior => HistoryBehavior.undoable;
+
+  @override
+  void execute(EditContext context, CommandExecutor executor) {
+    final doc = context.document;
+    final special = doc.getNodeById(specialNodeId);
+    final empty = doc.getNodeById(emptyParagraphNodeId);
+    if (special == null) return;
+    if (empty is! ParagraphNode) return;
+    if (empty.text.text.trim().isNotEmpty) return;
+
+    saveHistoryBeforeDelete();
+
+    // 1) caret을 특수노드 뒤로 이동
+    final NodePosition caretPosition = special is TextNode
+        ? TextNodePosition(offset: special.text.length)
+        : const UpstreamDownstreamNodePosition.downstream();
+
+    executor.executeCommand(
+      ChangeSelectionCommand(
+        DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: specialNodeId,
+            nodePosition: caretPosition,
+          ),
+        ),
+        SelectionChangeType.deleteContent,
+        SelectionReason.userInteraction,
+      ),
+    );
+
+    // 2) 빈 문단 삭제
+    executor.executeCommand(DeleteNodeCommand(nodeId: emptyParagraphNodeId));
+  }
+}
+
+/// 리스트 문단에서 Enter 시 새 문단에 listType/listIndex 상속
+class _InsertNewlineInListParagraphCommand extends EditCommand {
+  _InsertNewlineInListParagraphCommand(this.newNodeId);
+
+  final String newNodeId;
+
+  @override
+  HistoryBehavior get historyBehavior => HistoryBehavior.undoable;
+
+  @override
+  void execute(EditContext context, CommandExecutor executor) {
+    final doc = context.document;
+    final sel = context.composer.selection;
+    if (sel == null || !sel.isCollapsed) return;
+
+    final extent = sel.extent;
+    final node = doc.getNodeById(extent.nodeId);
+    if (node is! ParagraphNode) return;
+
+    final listMeta = Map<String, dynamic>.from(node.metadata);
+
+    // 1. 기본 newline 실행 (split/insert + selection 이동)
+    executor.executeCommand(DefaultInsertNewlineAtCaretCommand(newNodeId));
+
+    // 2. 새 문단에 리스트 메타 상속 (numbered 시 listIndex+1)
+    final newNode = doc.getNodeById(newNodeId);
+    if (newNode is! ParagraphNode) return;
+
+    final inheritedMeta = ListParagraphMeta.copyWithIncrementedIndex(listMeta);
+    final merged = Map<String, dynamic>.from(newNode.metadata)
+      ..addAll(inheritedMeta);
+
+    executor.executeCommand(
+      ReplaceNodeCommand(
+        existingNodeId: newNodeId,
+        newNode: newNode.copyAndReplaceMetadata(merged),
+      ),
+    );
   }
 }

@@ -41,11 +41,13 @@ class UndoRedoButtons extends StatelessWidget {
           AnimatedBuilder(
             animation: editorService,
             builder: (context, _) => IconButton(
-              onPressed: editorService.canUndo ? () => editorService.undo() : null,
+              onPressed: editorService.canUndo
+                  ? () => editorService.undo()
+                  : null,
               icon: SvgPicture.asset(
                 'assets/icons/undo.svg',
-                width: 20,
-                height: 20,
+                width: 19,
+                height: 19,
                 colorFilter: ColorFilter.mode(
                   Theme.of(context).colorScheme.onSurface.withOpacity(
                     editorService.canUndo ? 0.6 : 0.15,
@@ -60,11 +62,13 @@ class UndoRedoButtons extends StatelessWidget {
           AnimatedBuilder(
             animation: editorService,
             builder: (context, _) => IconButton(
-              onPressed: editorService.canRedo ? () => editorService.redo() : null,
+              onPressed: editorService.canRedo
+                  ? () => editorService.redo()
+                  : null,
               icon: SvgPicture.asset(
                 'assets/icons/redo.svg',
-                width: 20,
-                height: 20,
+                width: 19,
+                height: 19,
                 colorFilter: ColorFilter.mode(
                   Theme.of(context).colorScheme.onSurface.withOpacity(
                     editorService.canRedo ? 0.6 : 0.15,

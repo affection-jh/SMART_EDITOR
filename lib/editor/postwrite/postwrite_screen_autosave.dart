@@ -32,30 +32,39 @@ mixin PostwriteScreenAutoSave<T extends StatefulWidget> on State<T> {
 
     final interval = autoSaveInterval;
     if (interval == null) {
+      debugPrint('[AutoSave] ⏭️ 자동 저장 미시작: autoSaveInterval == null');
+      return;
+    }
+    if (!enableAutoSave) {
+      debugPrint('[AutoSave] ⏭️ 자동 저장 미시작: enableAutoSave == false');
       return;
     }
 
+    debugPrint('[AutoSave] ▶️ 자동 저장 시작 (interval: ${interval.inSeconds}초)');
     autoSaveTimer = Timer.periodic(interval, (timer) async {
       if (!mounted || !context.mounted || !enableAutoSave) {
         timer.cancel();
+        debugPrint('[AutoSave] ⏹️ 타이머 정지 (mounted/context/enable 변경)');
         return;
       }
 
-      // Check if the current route is active
       try {
         final route = ModalRoute.of(context);
         if (route == null || !route.isActive) {
+          debugPrint('[AutoSave] ⏭️ 틱 스킵: route 비활성');
           return;
         }
       } catch (e) {
-        debugPrint('[PostwriteScreen] Route check failed (ignored): $e');
+        debugPrint('[AutoSave] Route 확인 실패: $e');
         return;
       }
 
-      // skip if no changes
-      if (!editorService.shouldPromptSaveOnExit(context)) return;
+      if (!editorService.shouldPromptSaveOnExit(context)) {
+        debugPrint('[AutoSave] ⏭️ 틱 스킵: 변경 없음 (shouldPromptSaveOnExit false)');
+        return;
+      }
 
-      // export to map
+      debugPrint('[AutoSave] 💾 자동 저장 실행 중…');
       final exported = PostExporter.exportToMap(
         forPublishing: false,
         allowPartialUpload: true,
@@ -63,14 +72,11 @@ mixin PostwriteScreenAutoSave<T extends StatefulWidget> on State<T> {
         textStylingService: textStylingService,
       );
 
-      // extract title and thumbnail
       final title = (exported['title'] as String?)?.trim() ?? '';
       final thumbnailUrl = PostContentUtils.findFirstBodyImageUrl(exported);
 
-      // use UUID based draftId
       final draftId = currentDraftId ??= 'draft_${Uuid().v4()}';
 
-      // auto save (latest 1): save to auto draft list, but only keep one
       await draftService.saveAutoDraft(
         editorService: editorService,
         draftId: draftId,
@@ -79,6 +85,11 @@ mixin PostwriteScreenAutoSave<T extends StatefulWidget> on State<T> {
         visibility: AccessLevel.private,
         textStylingService: textStylingService,
       );
+
+      if (mounted) {
+        editorService.markSavedSnapshot();
+        debugPrint('[AutoSave] ✅ 자동 저장 완료 (draftId: $draftId)');
+      }
     });
   }
 

@@ -217,7 +217,7 @@ class _SelectedToolbarState extends State<SelectedToolbar> {
               svgPath: isExpanded
                   ? 'assets/icons/arrow-double-shrink.svg' // 확장됨 → 축소 아이콘
                   : 'assets/icons/arrow-double-expand.svg', // 축소됨 → 확장 아이콘
-              isActive: true,
+              isActive: false,
               height: 40,
               onTap: () {
                 final nodeId = widget.selectedId;

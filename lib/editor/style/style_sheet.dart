@@ -35,8 +35,13 @@ Stylesheet buildCustomStylesheet(
         if (docNode is ParagraphNode) {
           // 메타데이터에서 폰트 정보 읽기
           final fontFamily = docNode.metadata['fontFamily'] as String?;
+          final isTitle =
+              docNode.metadata[EditorConfig.titleNodeMetadataKey] == true;
           TextStyle bodyStyle = TextStyle(
-            fontSize: EditorConfig.defaultBodyFontSize,
+            fontSize: isTitle
+                ? EditorConfig.defaultTitleFontSize
+                : EditorConfig.defaultBodyFontSize,
+            fontWeight: isTitle ? FontWeight.bold : FontWeight.normal,
             color: bodyColor,
             height: EditorConfig.defaultLineHeight,
             leadingDistribution: TextLeadingDistribution.even,
@@ -56,8 +61,8 @@ Stylesheet buildCustomStylesheet(
           return {
             Styles.textStyle: bodyStyle,
             Styles.padding: CascadingPadding.only(
-              top: 0,
-              bottom: 0,
+              top: isTitle ? EditorConfig.defaultTitleVerticalPadding : 0,
+              bottom: isTitle ? EditorConfig.defaultTitleVerticalPadding : 0,
               left: EditorConfig.horizontalPadding,
               right: EditorConfig.horizontalPadding,
             ),
@@ -150,6 +155,10 @@ Stylesheet buildCustomStylesheet(
         if (globalFontSize != null) {
           finalFontSize = globalFontSize;
         }
+      }
+      // 🎯 제목 노드는 블록 스타일에서 defaultTitleFontSize로 설정됨 → 덮어쓰기 방지
+      if (existingStyle.fontSize == EditorConfig.defaultTitleFontSize) {
+        finalFontSize = EditorConfig.defaultTitleFontSize;
       }
 
       style = style.copyWith(

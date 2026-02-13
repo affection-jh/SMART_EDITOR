@@ -33,6 +33,8 @@ class MediaPickerScreen extends StatefulWidget {
   onSubmitOverride;
   // ✅ onBeforePop 이후, 짧은 여유 시간(디코드/캐시/프레임 안정화)을 주기 위한 딜레이
   final Duration beforePopDelay;
+  // ✅ true면 onBeforePop 없이 즉시 pop. 호출자가 result를 받아 처리 (에디터에서 노드 추가/업로드)
+  final bool popImmediately;
 
   const MediaPickerScreen({
     super.key,
@@ -44,6 +46,7 @@ class MediaPickerScreen extends StatefulWidget {
     this.onBeforePop,
     this.onSubmitOverride,
     this.beforePopDelay = const Duration(milliseconds: 180),
+    this.popImmediately = false,
   });
 
   @override
@@ -177,6 +180,11 @@ class _MediaPickerScreenState extends State<MediaPickerScreen>
   }
 
   Future<void> _popWithResult(MediaPickerResult result) async {
+    if (widget.popImmediately) {
+      if (!mounted) return;
+      Navigator.of(context).pop(result);
+      return;
+    }
     final ok = await _runBeforePop(result);
     if (!ok) return;
     if (!mounted) return;

@@ -9,7 +9,9 @@ import '../../editor/component/divider_component.dart';
 import '../../editor/component/link_component.dart';
 import '../../editor/component/pageview_image_component.dart';
 import '../../editor/component/row_image_component.dart';
+import '../../editor/config/editor_config.dart';
 import '../../editor/data/draft.dart';
+import '../../editor/utils/list_paragraph_meta.dart';
 import '../../editor/service/node_component_service.dart';
 import '../../editor/style/text_attributions.dart';
 import 'package:super_editor/super_editor.dart';
@@ -35,12 +37,49 @@ class DocumentRestoreService {
 
   /// DraftData로부터 MutableDocument를 복원한다.
   /// DraftData의 content(JSON 문자열)를 파싱하여 문서를 복원한다.
+  /// 제목 노드가 없는데 title이 있으면 (첫 번째 텍스트를 제목으로 삼은 경우) 제목 노드를 자동 추가한다.
   /// 실패 시 빈 문서를 반환한다.
   MutableDocument restoreFromDraftData(DraftData draftData) {
     try {
       final exportedData =
           json.decode(draftData.content) as Map<String, dynamic>;
-      return rebuildDocumentForRead(exportedData);
+      var doc = rebuildDocumentForRead(exportedData);
+
+      // 제목 노드가 없는데 draftData.title이 있으면 제목 노드 자동 추가 (첫 번째를 제목으로 삼은 경우)
+      final title = (draftData.title).trim();
+      if (title.isNotEmpty) {
+        bool hasTitleNode = false;
+        for (int i = 0; i < doc.length; i++) {
+          final node = doc.getNodeAt(i);
+          if (node != null &&
+              node is ParagraphNode &&
+              node.metadata[EditorConfig.titleNodeMetadataKey] == true) {
+            hasTitleNode = true;
+            break;
+          }
+        }
+        if (!hasTitleNode) {
+          final titleNode = ParagraphNode(
+            id: Editor.createNodeId(),
+            text: AttributedText(title),
+            metadata: <String, dynamic>{
+              EditorConfig.titleNodeMetadataKey: true,
+              'textAlign': 'left',
+            },
+          );
+          final allNodes = <DocumentNode>[titleNode];
+          for (int i = 0; i < doc.length; i++) {
+            final n = doc.getNodeAt(i);
+            if (n != null) allNodes.add(n);
+          }
+          doc = MutableDocument(nodes: allNodes);
+          debugPrint(
+            '[DocumentRestoreService] 제목 노드 없음 + title 있음 → 제목 노드 자동 추가',
+          );
+        }
+      }
+
+      return doc;
     } catch (e) {
       debugPrint('[DocumentRestoreService] DraftData 복원 실패: $e');
       // fallback to empty document
@@ -103,7 +142,7 @@ class DocumentRestoreService {
       switch (type) {
         case 'paragraph':
           final text = (m['text'] ?? '').toString();
-          final align = (m['align'] ?? 'center').toString();
+          final align = (m['align'] ?? 'left').toString();
           final spans = (m['spans'] as List?) ?? const [];
           final attributed = _buildAttributedText(
             text,
@@ -111,6 +150,9 @@ class DocumentRestoreService {
           ); // ✅ spans에서 spoiler 처리됨
 
           final meta = <String, dynamic>{'textAlign': align};
+          if (m['isTitle'] == true) {
+            meta[EditorConfig.titleNodeMetadataKey] = true;
+          }
 
           // 🎯 fontFamily를 메타데이터에서 추출하여 추가
           if (m['fontFamily'] != null) {
@@ -119,6 +161,24 @@ class DocumentRestoreService {
             debugPrint(
               '[DocumentRestoreService] 📖 JSON에서 fontFamily 읽기: $fontFamily (노드 ID: $id)',
             );
+          }
+
+          // 🎯 리스트 프리픽스 메타데이터 복원 (보기 모드 렌더링용)
+          final listType = (m['listType'] ?? '').toString();
+          if (listType == ListParagraphMeta.typeNumbered ||
+              listType == ListParagraphMeta.typeBullet ||
+              listType == ListParagraphMeta.typeChecklist ||
+              listType == ListParagraphMeta.typeQuote) {
+            meta[ListParagraphMeta.listType] = listType;
+            if (listType == ListParagraphMeta.typeNumbered) {
+              final idx = m['listIndex'];
+              meta[ListParagraphMeta.listIndex] = (idx is int && idx >= 1)
+                  ? idx
+                  : int.tryParse(idx?.toString() ?? '') ?? 1;
+            }
+            if (listType == ListParagraphMeta.typeChecklist) {
+              meta[ListParagraphMeta.checked] = m['checked'] == true;
+            }
           }
 
           rebuilt.add(ParagraphNode(id: id, text: attributed, metadata: meta));
@@ -317,7 +377,15 @@ class DocumentRestoreService {
           );
           break;
 
-        case 'link':
+        case 'link': {
+          final rawPadding = (m['padding'] ?? 'center').toString().trim();
+          final rawViewMode = (m['viewMode'] ?? '').toString().trim();
+          final linkMeta = <String, dynamic>{
+            'padding': rawPadding == 'full' ? 'full' : 'center',
+          };
+          if (rawViewMode == 'compact') {
+            linkMeta['viewMode'] = 'compact';
+          }
           rebuilt.add(
             LinkNode(
               id: id,
@@ -325,9 +393,11 @@ class DocumentRestoreService {
               title: (m['title'] ?? '').toString(),
               description: (m['description'] ?? '').toString(),
               thumbnailUrl: (m['thumbnailUrl'] ?? '').toString(),
+              metadata: linkMeta,
             ),
           );
           break;
+        }
 
         case 'divider':
           rebuilt.add(DividerNode(id: id));

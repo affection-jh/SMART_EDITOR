@@ -34,7 +34,7 @@ mixin PostwriteScreenLifecycle<T extends StatefulWidget> on State<T> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    editorService.setContext(context);
+    // setContext는 MultiProvider 하위 Builder에서 호출 (Provider 접근을 위해)
     editorService.setEditorFocusNode(editorFocusNode);
   }
 }

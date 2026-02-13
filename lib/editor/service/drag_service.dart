@@ -12,7 +12,7 @@ import '../../editor/component/clip_component.dart';
 import '../../editor/component/row_image_component.dart';
 import '../../editor/component/pageview_image_component.dart';
 import '../../editor/component/link_component.dart';
-import '../../upload/upload_service_interface.dart';
+import '../../upload/service/upload_service_interface.dart';
 import 'package:super_editor/super_editor.dart';
 
 // ==========================================
@@ -1036,6 +1036,11 @@ class _DropTargetCalculator {
     if (candidateIndex > 0) {
       final prevNode = doc.getNodeAt(candidateIndex - 1);
       if (prevNode != null && NodeTypeChecker.isEmptyParagraph(prevNode)) {
+        // 제목 노드(isTitle) 바로 아래는 축소하지 않음 → 제목 밑으로 드롭 가능하게
+        if (prevNode is ParagraphNode &&
+            prevNode.metadata[EditorConfig.titleNodeMetadataKey] == true) {
+          return candidateIndex;
+        }
         return candidateIndex - 1;
       }
     }

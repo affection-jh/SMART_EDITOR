@@ -80,26 +80,20 @@ class DropLineConfig {
         final doc = dragService.editorService.document;
         final docLen = doc.length;
 
-        // 🎯 자기 자신을 드래그할 때 자기 위치의 드롭라인 숨김
-        // - insertIndex == draggingNodeIndex: 자기 노드 위에 삽입 (원래 위치 위) → 자기 노드의 top 드롭라인 숨김
-        // - insertIndex == draggingNodeIndex + 1: 자기 노드 아래에 삽입 (원래 위치 아래) → 자기 노드의 bottom 드롭라인 숨김
+        // 🎯 이동하는 노드와 이웃한 위치에는 드롭라인 절대 표시 금지
+        // - insertIndex == draggingNodeIndex: 자기 노드 바로 위 (원래 자리)
+        // - insertIndex == draggingNodeIndex + 1: 자기 노드 바로 아래 (이웃)
         // 🎯 예외: 로우 이미지 분리나 페이지뷰 분리 중에는 자기 위치에서도 드롭라인 표시 허용
         final draggingNodeId = dragService.draggingNodeId;
         if (draggingNodeId != null) {
-          // 분리 작업 중이 아닐 때만 자기 위치 드롭라인 숨김
           final isSplitting =
               dragService.hasSplitImageInfo || dragService.hasSplitPageViewInfo;
           if (!isSplitting) {
             final draggingNodeIndex = dragService.getNodeIndex(draggingNodeId);
             if (draggingNodeIndex != -1) {
-              // ✅ "자기 위치" 드롭라인 숨김의 기준은 "드롭라인이 실제로 표시되는 노드"다.
-              // 현재 정책은 insertIndex == currentNodeIndex 인 노드의 top에 라인을 띄우므로,
-              // insertIndex가 "원래 자리"(draggingIndex 또는 draggingIndex+1)일 때는
-              // currentNodeIndex == insertIndex 인 노드에서 라인을 숨겨야 한다.
-              final isOriginalSlot =
-                  insertIndex == draggingNodeIndex ||
+              final isAdjacentToDragging = insertIndex == draggingNodeIndex ||
                   insertIndex == draggingNodeIndex + 1;
-              if (isOriginalSlot) {
+              if (isAdjacentToDragging) {
                 // ✅ "원래 자리" 드롭라인 숨김은 라인이 어느 노드에 표시되든(텍스트 top / 특수노드 bottom)
                 // 동일하게 적용되어야 한다.
                 //
@@ -163,6 +157,7 @@ class DropLineConfig {
         //    아래 노드가 "텍스트(Paragraph/Mention)"면 현재 특수노드 bottom 라인을 띄운다.
         //    (빈 문단도 포함 - 사용자 요구사항)
         //    🎯 MentionNode는 특수노드에서 제외 (일반 텍스트 노드처럼 처리)
+        //    🎯 타이틀(isTitle 메타데이터)은 일반 Paragraph와 동일 규칙 — 별도 예외 없음
         if (!bottom &&
             insertIndex == currentNodeIndex + 1 &&
             _isSpecialNodeForDropLine(doc.getNodeAt(currentNodeIndex))) {

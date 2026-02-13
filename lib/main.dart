@@ -1,27 +1,53 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:dio/dio.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import '../theme/app_theme.dart';
+import 'editor/config/emum_config.dart';
+import 'editor/data/draft.dart';
+import 'editor/postwrite/postwrite_appbar.dart';
 import 'editor/postwrite/postwrite_screen.dart';
-import 'editor/service/node_component_service.dart';
-import 'upload/upload_service.dart';
-import 'upload/upload_service_interface.dart';
-import 'upload/config/upload_config.dart';
-import 'upload/backend/server_upload_backend.dart';
+import 'editor/postreader/post_reader_screen.dart';
+import 'editor/service/post_export_service.dart';
+import 'upload/upload_init.dart';
+import 'upload/service/upload_service.dart';
+
+/// 테스트용 초기 드래프트 데이터
+DraftData _initialDraftData() {
+  final now = DateTime.now();
+  final content = {
+    'title': '테스트 제목',
+    'content': {
+      'nodes': [
+        {
+          'id': 'title_1',
+          'type': 'paragraph',
+          'text': '테스트 제목',
+          'isTitle': true,
+        },
+        {'id': 'para_1', 'type': 'paragraph', 'text': '본문 내용입니다.'},
+      ],
+    },
+  };
+  return DraftData(
+    id: 'draft_test_1',
+    title: '테스트 제목',
+    content: jsonEncode(content),
+    createdAt: now,
+    updatedAt: now,
+    visibility: AccessLevel.public,
+    thumbnailUrl: null,
+  );
+}
+
+/// 호스트 앱에서 설정할 API 기본 URL
+const _apiBaseUrl = 'https://api.doppy.app';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // UploadService 초기화
-  final uploadService = UploadService();
-  final backend = ServerUploadBackend(
-    dio: Dio(),
-    getUsername: () async => null, // TODO: 실제 사용자명 가져오기
-    baseUrl: '/api/images/upload', // TODO: 실제 업로드 URL 설정
+  final uploadService = await UploadInit.ensureInitialized(
+    apiBaseUrl: _apiBaseUrl,
   );
-  final uploadConfig = UploadConfig(backend: backend);
-  await uploadService.initialize(uploadConfig);
-
   runApp(MyApp(uploadService: uploadService));
 }
 
@@ -32,20 +58,107 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
-      providers: [
-        // ✅ 일부 컴포넌트는 UploadService(구현체)로, 일부는 IUploadService(인터페이스)로 읽는다.
-        // 같은 인스턴스를 두 타입으로 모두 제공해야 ProviderNotFoundError가 발생하지 않는다.
-        ChangeNotifierProvider<UploadService>.value(value: uploadService),
-        ChangeNotifierProvider<IUploadService>.value(value: uploadService),
-        ChangeNotifierProvider.value(value: NodeComponentService()),
+    final uploadService = this.uploadService;
+    late final OnPublishCallback onPublish;
+    onPublish =
+        (
+          BuildContext navContext, {
+          required String title,
+          required String? thumbnailImageUrl,
+          required String accessLevel,
+          required String exportedJson,
+          bool isEditMode = false,
+          String? existingPostId,
+        }) async {
+          final payload = PostExporter.buildPublishPayload(
+            title: title,
+            thumbnailImageUrl: thumbnailImageUrl,
+            accessLevel: accessLevel,
+            exportedJson: exportedJson,
+          );
+          debugPrint(
+            '발행 페이로드 (${isEditMode ? "수정" : "생성"}): ${jsonEncode(payload)}',
+          );
+
+          void pushReader(DraftData draft) {
+            if (!navContext.mounted) return;
+            Navigator.of(navContext).push(
+              MaterialPageRoute(
+                builder: (_) => PostReaderScreen(
+                  draft: draft,
+                  onEdit: (editDraft) {
+                    Navigator.of(navContext).push(
+                      MaterialPageRoute(
+                        builder: (_) => PostwriteScreen(
+                          draftData: editDraft,
+                          isEditMode: true,
+                          networkMode: false,
+                          enableAutoSave: true,
+                          uploadService: uploadService,
+                          autoSaveInterval: const Duration(seconds: 30),
+                          onPublish: onPublish,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            );
+          }
+
+          if (isEditMode) {
+            // TODO: 수정 API 호출 (existingPostId, payload)
+            if (!navContext.mounted) return;
+            final now = DateTime.now();
+            final draft = DraftData(
+              id: existingPostId ?? 'unknown',
+              title: (payload['title'] as String?) ?? '',
+              content: jsonEncode(payload),
+              createdAt: now,
+              updatedAt: now,
+              visibility: (payload['accessLevel'] == 'private')
+                  ? AccessLevel.private
+                  : AccessLevel.public,
+              thumbnailUrl: payload['thumbnailImageUrl'] as String?,
+            );
+            pushReader(draft);
+            return;
+          }
+
+          final now = DateTime.now();
+          final draft = DraftData(
+            id: 'reader_${now.millisecondsSinceEpoch}',
+            title: (payload['title'] as String?) ?? '',
+            content: jsonEncode(payload),
+            createdAt: now,
+            updatedAt: now,
+            visibility: (payload['accessLevel'] == 'private')
+                ? AccessLevel.private
+                : AccessLevel.public,
+            thumbnailUrl: payload['thumbnailImageUrl'] as String?,
+          );
+          pushReader(draft);
+        };
+
+    return MaterialApp(
+      title: 'Flutter Demo',
+      theme: AppTheme.darkTheme,
+      darkTheme: AppTheme.darkTheme,
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('ko', 'KR'),
+      supportedLocales: const [Locale('ko', 'KR'), Locale('en', 'US')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
       ],
-      child: MaterialApp(
-        title: 'Flutter Demo',
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        debugShowCheckedModeBanner: false,
-        home: PostwriteScreen(networkMode: false),
+      home: PostwriteScreen(
+        networkMode: true,
+        enableAutoSave: true,
+        draftData: _initialDraftData(),
+        onPublish: onPublish,
+        uploadService: uploadService,
+        autoSaveInterval: const Duration(seconds: 30),
       ),
     );
   }

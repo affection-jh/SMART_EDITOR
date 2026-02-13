@@ -88,7 +88,7 @@ class SnackbarUtil {
             ],
           ),
         ),
-        backgroundColor: _bgColor,
+        backgroundColor: _bgColor.withOpacity(0.5),
         behavior: SnackBarBehavior.floating,
         dismissDirection: DismissDirection.down,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),

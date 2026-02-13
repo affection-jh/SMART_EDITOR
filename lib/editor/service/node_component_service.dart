@@ -16,9 +16,9 @@ import '../../media/screens/group_image_layout_screen.dart';
 import '../../media/screens/image_editor_screen.dart';
 import '../../media/utils/image_bytes_resolver.dart';
 import '../../media/utils/image_size_util.dart';
-import '../../upload/types/upload_types.dart';
-import '../../upload/upload_service.dart';
-import '../../upload/upload_task.dart';
+import '../../upload/core/upload_types.dart';
+import '../../upload/service/upload_service.dart';
+import '../../upload/core/upload_task.dart';
 import 'package:super_editor/super_editor.dart';
 
 /// 에디터 내 특수 노드(이미지/이미지행/링크/멘션 등)의 선택/하이라이트 상태를 관리하는 서비스

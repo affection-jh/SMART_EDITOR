@@ -46,6 +46,8 @@ class EditorTranslations {
     'editor_exit': '나가기',
     'editor_next': '다음',
     'editor_close': '닫기',
+    'close': '닫기',
+    'drafts': '임시저장',
     'editor_confirm': '확인',
     'editor_add': '추가',
     'editor_modify': '수정',
@@ -59,6 +61,7 @@ class EditorTranslations {
     'editor_notification': '알림',
     'editor_uploading': '업로드 중...',
     'editor_wait': '대기 중...',
+    'editor_upload_wait': '업로드가 완료될 때까지 기다려주세요.',
 
     //=========== 노드 관련 ==========
     'drop_here': '여기에 넣기',
@@ -75,23 +78,29 @@ class EditorTranslations {
     'editor_no_drafts': '임시저장이 없습니다',
     'editor_delete_draft_confirm_title': '임시저장 삭제',
     'editor_delete_draft_confirm_message': '이 임시저장을 삭제하시겠습니까?',
+    'delete_draft_confirm_title': '임시저장 삭제',
+    'delete_draft_confirm_message': '이 임시저장을 삭제하시겠습니까?',
+    'delete': '삭제',
+    'editor_post_delete_confirm_title': '포스트 삭제',
+    'editor_post_delete_confirm_message': '포스트가 영구 삭제됩니다.\n삭제하시겠습니까?',
 
     // ========== 콘텐츠 검증 ==========
-    'editor_enter_content_first': '내용을 먼저 입력해주세요',
     'editor_body_required': '본문을 입력해주세요',
     'editor_title_required': '제목을 입력해주세요',
-    'editor_title_required_for_draft': '임시저장 제목을 입력해주세요',
     'editor_content_required': '내용을 입력해주세요',
     'editor_thumbnail_required': '썸네일을 선택해주세요',
 
     // ========== 나가기/저장 다이얼로그 ==========
-    'editor_discard_or_save_title': '저장하지 않고 나가시겠습니까?',
+    'editor_discard_or_save_title': '작성중인 글이 있습니다',
     'editor_discard_or_save_message': '변경사항이 저장되지 않습니다',
-    'editor_save_and_exit': '저장하고 나가기',
-    'editor_discard_without_save': '저장하지 않고 나가기',
-    'editor_exit_writing_title': '작성을 종료하시겠습니까?',
+    'editor_save_and_exit': '임시저장',
+    'editor_discard_without_save': '나가기',
+    'editor_exit_writing_title': '작성중인 글이 있습니다',
     'editor_exit_writing_message': '작성 중인 내용이 사라질 수 있습니다',
     'editor_continue_writing': '계속 작성하기',
+    'editor_cancel_edit_title': '수정을 취소할까요?',
+    'editor_cancel_edit_message': '수정 중인 내용이 사라질 수 있습니다',
+    'editor_finish_edit': '수정완료',
 
     // ========== 미디어 업로드 ==========
     'editor_wait_for_media_upload': '미디어 업로드 대기',
@@ -115,6 +124,7 @@ class EditorTranslations {
     'editor_friends': '친구공개',
 
     // ========== 링크 ==========
+    'search_link': '링크 검색',
     'editor_search_link': '링크 검색',
     'editor_add_link_please': '링크를 추가해주세요',
     'editor_link_may_invalid': '유효하지 않은 링크일 수 있습니다',
@@ -125,14 +135,23 @@ class EditorTranslations {
     // ========== 툴바 ==========
     'editor_link': '링크',
     'editor_divider': '구분선',
+    'editor_list_numbered': '번호 리스트',
+    'editor_list_bullet': '불릿 리스트',
+    'editor_list_checklist': '체크리스트',
+    'editor_list_quote': '인용',
 
     'editor_tag': '태그',
     'editor_default': '기본',
 
     // ========== 드래프트 ==========
     'editor_no_title': '무제',
+    'no_title': '무제',
+    'resume_writing_title': '이전에 작성하던 글이 있어요',
+    'resume_writing_continue': '이어서 쓰기',
+    'resume_writing_new': '새 글 작성',
 
     // ========== 폰트 카테고리 ==========
+    'editor_font_size_mixed': 'Mixed',
     'editor_font_category_all': '전체',
     'editor_font_category_handwriting': '손글씨',
     'editor_font_category_sans_serif': '산세리프',
@@ -164,6 +183,13 @@ class EditorTranslations {
     'add_more_video': '추가 영상 선택',
     'add_more_photo': '추가 사진 선택',
     'allow_full_access_in_settings': '설정에서 전체 허용',
+
+    // ========== 이미지 레이아웃 선택 ==========
+    'select_layout': '레이아웃 선택',
+    'individual_images': '개별 이미지',
+    'grid_2_column': '2열 그리드',
+    'grid_3_column': '3열 그리드',
+    'pageview_layout': '페이지뷰',
   };
 
   /// 에디터 패키지 번역 맵 (영어)
@@ -175,6 +201,8 @@ class EditorTranslations {
     'editor_exit': 'Exit',
     'editor_next': 'Next',
     'editor_close': 'Close',
+    'close': 'Close',
+    'drafts': 'Drafts',
     'editor_confirm': 'Confirm',
     'editor_add': 'Add',
     'editor_modify': 'Modify',
@@ -188,6 +216,7 @@ class EditorTranslations {
     'editor_notification': 'Notification',
     'editor_uploading': 'Uploading...',
     'editor_wait': 'Waiting...',
+    'editor_upload_wait': 'Please wait until the upload is complete.',
 
     // ========== 드래프트 관련 ==========
     'editor_draft': 'Draft',
@@ -201,9 +230,14 @@ class EditorTranslations {
     'editor_no_drafts': 'No drafts',
     'editor_delete_draft_confirm_title': 'Delete Draft',
     'editor_delete_draft_confirm_message': 'Do you want to delete this draft?',
+    'delete_draft_confirm_title': 'Delete Draft',
+    'delete_draft_confirm_message': 'Do you want to delete this draft?',
+    'delete': 'Delete',
+    'editor_post_delete_confirm_title': 'Delete Post',
+    'editor_post_delete_confirm_message':
+        'This post will be permanently deleted. Do you want to delete it?',
 
     // ========== 콘텐츠 검증 ==========
-    'editor_enter_content_first': 'Please enter content first',
     'editor_body_required': 'Please enter body',
     'editor_title_required': 'Please enter title',
     'editor_title_required_for_draft': 'Please enter draft title',
@@ -218,6 +252,9 @@ class EditorTranslations {
     'editor_exit_writing_title': 'Exit writing?',
     'editor_exit_writing_message': 'Your writing may be lost',
     'editor_continue_writing': 'Continue Writing',
+    'editor_cancel_edit_title': 'Cancel editing?',
+    'editor_cancel_edit_message': 'Your edits may be lost',
+    'editor_finish_edit': 'Finish Edit',
 
     // ========== 미디어 업로드 ==========
     'editor_wait_for_media_upload': 'Waiting for media upload',
@@ -248,6 +285,7 @@ class EditorTranslations {
     'editor_no_search_results': 'No search results',
 
     // ========== 링크 ==========
+    'search_link': 'Search Link',
     'editor_search_link': 'Search Link',
     'editor_add_link_please': 'Please add a link',
     'editor_link_may_invalid': 'Link may be invalid',
@@ -262,13 +300,22 @@ class EditorTranslations {
     // ========== 툴바 ==========
     'editor_link': 'Link',
     'editor_divider': 'Divider',
+    'editor_list_numbered': 'Numbered list',
+    'editor_list_bullet': 'Bullet list',
+    'editor_list_checklist': 'Checklist',
+    'editor_list_quote': 'Quote',
     'editor_tag': 'Tag',
     'editor_default': 'Default',
 
     // ========== 드래프트 ==========
     'editor_no_title': 'Untitled',
+    'no_title': 'Untitled',
+    'resume_writing_title': "You have a draft you were writing",
+    'resume_writing_continue': 'Continue writing',
+    'resume_writing_new': 'Start new',
 
     // ========== 폰트 카테고리 ==========
+    'editor_font_size_mixed': 'Mixed',
     'editor_font_category_all': 'All',
     'editor_font_category_handwriting': 'Handwriting',
     'editor_font_category_sans_serif': 'Sans Serif',
@@ -302,6 +349,13 @@ class EditorTranslations {
     'add_more_video': 'Select More Videos',
     'add_more_photo': 'Select More Photos',
     'allow_full_access_in_settings': 'Allow Full Access in Settings',
+
+    // ========== 이미지 레이아웃 선택 ==========
+    'select_layout': 'Select Layout',
+    'individual_images': 'Individual Images',
+    'grid_2_column': '2 Column Grid',
+    'grid_3_column': '3 Column Grid',
+    'pageview_layout': 'Page View',
   };
 
   /// 현재 언어에 맞는 번역 맵 가져오기

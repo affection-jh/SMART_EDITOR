@@ -7,12 +7,17 @@ class AppColors {
   // ===== Primary Colors (연한 푸른색) =====
   static const Color primary = Color.fromARGB(
     255,
-    120,
-    140,
-    255,
+    194,
+    216,
+    244,
   ); // 연한 푸른색 (밝게)
-  static const Color primaryDark = Color(0xFF46529D); // 진한 푸른색
-  static const Color primaryLight = Color(0xFF7F8DE9); // 더 연한 푸른색
+  static const Color primaryDark = Color.fromARGB(255, 159, 199, 255); // 진한 푸른색
+  static const Color primaryLight = Color.fromARGB(
+    255,
+    127,
+    141,
+    233,
+  ); // 더 연한 푸른색
 
   // ===== Accent Colors =====
   static const Color accent = Color(0xFFE0E0E0); // 중성 회색

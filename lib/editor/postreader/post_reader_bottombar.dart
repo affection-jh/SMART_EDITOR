@@ -1,16 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../config/emum_config.dart';
+
 /// PostReader 바텀바
-/// 확장성을 고려하여 좋아요/댓글 아이콘을 포함하지만 기능은 제거되었습니다.
+/// 공유 | 공개범위 | Spacer | 댓글 - 댓글 수 | 하트 - 하트 수
+/// 기본 Material 아이콘 사용, SVG 확장 가능
 class PostReaderBottomBar extends StatelessWidget {
   final bool showBottomBar;
   final int animationDuration;
   final VoidCallback? onLikeTap;
   final VoidCallback? onCommentTap;
-  final int? likeCount;
-  final int? commentCount;
+  final VoidCallback? onShareTap;
+  final VoidCallback? onVisibilityTap;
+  final int likeCount;
+  final int commentCount;
   final bool isLiked;
+  final AccessLevel? visibility;
+
+  /// 추후 SVG 확장용 (null이면 기본 Icon 사용)
+  final String? shareSvgPath;
+  final String? visibilityPublicSvgPath;
+  final String? visibilityPrivateSvgPath;
+  final String? commentSvgPath;
+  final String? likeSvgPath;
 
   const PostReaderBottomBar({
     super.key,
@@ -18,15 +31,24 @@ class PostReaderBottomBar extends StatelessWidget {
     this.animationDuration = 300,
     this.onLikeTap,
     this.onCommentTap,
-    this.likeCount,
-    this.commentCount,
+    this.onShareTap,
+    this.onVisibilityTap,
+    this.likeCount = 0,
+    this.commentCount = 0,
     this.isLiked = false,
+    this.visibility,
+    this.shareSvgPath,
+    this.visibilityPublicSvgPath,
+    this.visibilityPrivateSvgPath,
+    this.commentSvgPath,
+    this.likeSvgPath,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final isPrivate = visibility == AccessLevel.private;
 
     return AnimatedPositioned(
       duration: Duration(milliseconds: animationDuration),
@@ -47,36 +69,54 @@ class PostReaderBottomBar extends StatelessWidget {
               ),
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              // 좋아요 버튼 (확장성 고려)
-              if (likeCount != null)
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                // 공유
                 _ActionButton(
-                  icon: isLiked ? Icons.favorite : Icons.favorite_border,
-                  svgPath: null,
-                  label: _formatCount(likeCount!),
+                  icon: shareSvgPath == null ? Icons.share_outlined : null,
+                  svgPath: shareSvgPath,
+                  label: null,
+                  onTap: onShareTap,
+                ),
+                // 공개범위
+                _ActionButton(
+                  icon:
+                      (isPrivate
+                              ? visibilityPrivateSvgPath
+                              : visibilityPublicSvgPath) ==
+                          null
+                      ? (isPrivate
+                            ? Icons.lock_outline
+                            : Icons.lock_open_outlined)
+                      : null,
+                  svgPath: isPrivate
+                      ? visibilityPrivateSvgPath
+                      : visibilityPublicSvgPath,
+                  label: null,
+                  onTap: onVisibilityTap,
+                ),
+                const Spacer(),
+                // 댓글 - 댓글 수
+                _ActionButton(
+                  icon: commentSvgPath == null ? Icons.comment_outlined : null,
+                  svgPath: commentSvgPath,
+                  label: _formatCount(commentCount),
+                  onTap: onCommentTap,
+                ),
+                // 하트 - 하트 수
+                _ActionButton(
+                  icon: likeSvgPath == null
+                      ? (isLiked ? Icons.favorite : Icons.favorite_border)
+                      : null,
+                  svgPath: likeSvgPath,
+                  label: _formatCount(likeCount),
                   color: isLiked ? Colors.red : null,
                   onTap: onLikeTap,
                 ),
-
-              // 댓글 버튼 (확장성 고려)
-              if (commentCount != null)
-                _ActionButton(
-                  icon: Icons.comment_outlined,
-                  svgPath: null,
-                  label: _formatCount(commentCount!),
-                  onTap: onCommentTap,
-                ),
-
-              // 공유 버튼 (확장성 고려)
-              _ActionButton(
-                icon: Icons.share_outlined,
-                svgPath: null,
-                label: '공유',
-                onTap: null, // 추후 구현
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -84,7 +124,7 @@ class PostReaderBottomBar extends StatelessWidget {
   }
 
   String _formatCount(int count) {
-    if (count == 0) return '';
+    if (count == 0) return '0';
     if (count < 1000) return count.toString();
     if (count < 1000000) return '${(count / 1000).toStringAsFixed(1)}K';
     return '${(count / 1000000).toStringAsFixed(1)}M';
@@ -96,14 +136,14 @@ class PostReaderBottomBar extends StatelessWidget {
 class _ActionButton extends StatelessWidget {
   final IconData? icon;
   final String? svgPath;
-  final String label;
+  final String? label;
   final Color? color;
   final VoidCallback? onTap;
 
   const _ActionButton({
     this.icon,
     this.svgPath,
-    required this.label,
+    this.label,
     this.color,
     this.onTap,
   }) : assert(
@@ -120,7 +160,7 @@ class _ActionButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -133,11 +173,14 @@ class _ActionButton extends StatelessWidget {
                 height: 24,
                 colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
               ),
-            if (label.isNotEmpty) ...[
+            if (label != null && label!.isNotEmpty) ...[
               const SizedBox(width: 4),
               Text(
-                label,
-                style: theme.textTheme.bodyMedium?.copyWith(color: iconColor),
+                label!,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: iconColor,
+                  fontSize: 14,
+                ),
               ),
             ],
           ],

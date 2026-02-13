@@ -24,7 +24,7 @@ mixin PostwriteScreenUI<T extends StatefulWidget> on State<T> {
   Stylesheet buildStylesheet(BuildContext context) {
     return buildCustomStylesheet(context).copyWith(
       documentPadding: const EdgeInsets.only(
-        top: 16,
+        top: 10,
         left: 0,
         right: 0,
         bottom: 100,

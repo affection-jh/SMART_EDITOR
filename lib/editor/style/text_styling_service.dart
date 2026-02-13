@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/editor_config.dart';
 import '../data/font.dart';
 import 'package:super_editor/super_editor.dart';
 import '../component/divider_component.dart';
@@ -24,6 +25,9 @@ class TextStylingService extends ChangeNotifier {
   double? _globalFontSize;
 
   double? get globalFontSize => _globalFontSize;
+
+  /// 범위 선택 시 툴바에 보이던 폰트 크기. 범위→collapsed 전환 시 다음 입력에 적용한 뒤 클리어.
+  double? _lastFontSizeFromSelection;
 
   TextStylingService({required this.editor, required this.composer});
 
@@ -421,6 +425,93 @@ class TextStylingService extends ChangeNotifier {
     }
   }
 
+  /// 선택 영역에 등장하는 폰트 크기 집합 (툴바 동기화용, toolbar_utils와 동일 로직)
+  Set<double> _getFontSizesInSelection() {
+    final selection = composer.selection;
+    final sizes = <double>{};
+    if (selection == null || selection.isCollapsed) return sizes;
+
+    final startNode = editor.document.getNodeById(selection.base.nodeId);
+    final endNode = editor.document.getNodeById(selection.extent.nodeId);
+    if (startNode is! TextNode || endNode is! TextNode) return sizes;
+
+    final startPos = selection.base.nodePosition as TextNodePosition;
+    final endPos = selection.extent.nodePosition as TextNodePosition;
+
+    void collectFromNode(TextNode node, int startOffset, int endOffset) {
+      for (final i in _sampleOffsets(startOffset, endOffset)) {
+        double? size;
+        for (final a in node.text.getAllAttributionsAt(i)) {
+          if (a is FontSizeAttribution) {
+            size = a.fontSize;
+            break;
+          }
+        }
+        sizes.add(size ?? EditorConfig.defaultBodyFontSize);
+      }
+    }
+
+    if (startNode.id == endNode.id) {
+      collectFromNode(startNode, startPos.offset, endPos.offset);
+    } else {
+      final startIndex = editor.document.getNodeIndexById(startNode.id);
+      final endIndex = editor.document.getNodeIndexById(endNode.id);
+      for (int i = startIndex; i <= endIndex; i++) {
+        final node = editor.document.getNodeAt(i);
+        if (node is TextNode) {
+          final so = i == startIndex ? startPos.offset : 0;
+          final eo = i == endIndex ? endPos.offset : node.text.text.length;
+          collectFromNode(node, so, eo);
+        }
+      }
+    }
+    return sizes;
+  }
+
+  static List<int> _sampleOffsets(int start, int end) {
+    if (end <= start) return const [];
+    final mid = (start + end) >> 1;
+    final last = end - 1;
+    final candidates = <int>{start, mid, last};
+    candidates.removeWhere((o) => o < start || o >= end);
+    return candidates.toList();
+  }
+
+  /// 범위 선택일 때 툴바에 보이는 폰트 크기(단일값)를 저장. collapsed 전환 시 다음 입력에 적용하기 위함.
+  void captureFontSizeFromSelection() {
+    final selection = composer.selection;
+    if (selection == null || selection.isCollapsed) return;
+    final sizes = _getFontSizesInSelection();
+    if (sizes.isEmpty) {
+      _lastFontSizeFromSelection = EditorConfig.defaultBodyFontSize;
+    } else if (sizes.length == 1) {
+      _lastFontSizeFromSelection = sizes.single;
+    } else {
+      _lastFontSizeFromSelection = null; // mixed → 적용하지 않음
+    }
+  }
+
+  /// 선택이 collapsed일 때, 이전 범위 선택에서 저장한 폰트 크기를 preferences/전역에 반영해 툴바와 새 입력이 동기화되도록 함.
+  void applyLastSelectionFontSizeWhenCollapsed() {
+    final selection = composer.selection;
+    if (selection != null && !selection.isCollapsed) return;
+    final size = _lastFontSizeFromSelection;
+    _lastFontSizeFromSelection = null;
+    if (size == null) return;
+    if (_globalFontSize != size) {
+      _globalFontSize = size;
+      notifyListeners();
+    }
+    final currentAttrs = composer.preferences.currentAttributions.toList();
+    for (final attr in currentAttrs) {
+      if (attr is FontSizeAttribution) {
+        composer.preferences.removeStyle(attr);
+      }
+    }
+    composer.preferences.addStyle(FontSizeAttribution(size));
+    notifyListeners();
+  }
+
   /// 기존 색상 속성 제거
   void _removeColorAttributions() {
     final selection = composer.selection;
@@ -567,7 +658,7 @@ class TextStylingService extends ChangeNotifier {
         break;
       }
     }
-    return TextAlign.center; // 기본값
+    return TextAlign.left; // 기본값
   }
 
   /// 모든 스타일 제거

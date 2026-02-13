@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../upload/service/upload_service.dart';
+import '../../upload/service/upload_service_interface.dart';
 import '../../editor/component/clip_component.dart';
 import '../../editor/component/divider_component.dart';
 import '../../editor/component/link_component.dart';
@@ -10,6 +12,7 @@ import '../../editor/component/pageview_image_component.dart';
 import '../../editor/component/paragraph_component.dart';
 import '../../editor/component/row_image_component.dart';
 import '../../editor/component/single_image_component.dart';
+import '../../editor/config/editor_config.dart';
 import '../../editor/data/draft.dart';
 import '../../editor/widgets/selection_box_caret_overlay.dart';
 import '../../editor/service/draft_service.dart';
@@ -29,8 +32,10 @@ import '../../editor/postwrite/postwrite_screen_draft.dart';
 import '../../editor/postwrite/postwrite_appbar.dart';
 import '../../editor/postwrite/postwrite_bottombar.dart';
 import '../../editor/widgets/draft_list_widget.dart';
+import '../../editor/widgets/resume_writing_bottom_sheet.dart';
 import '../../editor/utils/snackbar_util.dart';
 import '../../editor/utils/scrollbar_util.dart';
+import '../../editor/utils/backspace_empty_list_keyboard_action.dart';
 import 'package:super_editor/super_editor.dart';
 
 class PostwriteScreen extends StatefulWidget {
@@ -46,6 +51,14 @@ class PostwriteScreen extends StatefulWidget {
   /// false: 업로드 없이 로컬 경로를 페이로드에 포함 + 드래그/이동 UX를 로컬 기준으로 활성화
   final bool networkMode;
 
+  final UploadService uploadService;
+
+  /// 발행 시 호출 (모든 파라미터 필수)
+  final OnPublishCallback? onPublish;
+
+  /// true면 수정 모드(기존 포스트 편집). 콜백에 isEditMode/existingPostId 전달됨.
+  final bool isEditMode;
+
   const PostwriteScreen({
     super.key,
     this.draftData,
@@ -54,6 +67,9 @@ class PostwriteScreen extends StatefulWidget {
     this.disableAutoFocus = false,
     this.autoShowKeyboardOnEntry = true,
     this.networkMode = false,
+    required this.uploadService,
+    this.onPublish,
+    this.isEditMode = false,
   });
 
   @override
@@ -113,7 +129,10 @@ class _PostwriteScreenState extends State<PostwriteScreen>
   Duration? get autoSaveInterval => widget.autoSaveInterval;
 
   @override
-  bool get enableAutoSave => widget.enableAutoSave;
+  bool get enableAutoSave => widget.enableAutoSave && !widget.isEditMode;
+
+  @override
+  bool get networkMode => widget.networkMode;
 
   @override
   GlobalKey get editorBodyStackKey => _editorBodyStackKey;
@@ -126,6 +145,9 @@ class _PostwriteScreenState extends State<PostwriteScreen>
 
   @override
   Future<bool> Function() get saveDraft => _saveDraft;
+
+  @override
+  bool get isEditMode => widget.isEditMode;
 
   @override
   VoidCallback get onNodeSelectionChangedCallback => _onNodeSelectionChanged;
@@ -150,7 +172,10 @@ class _PostwriteScreenState extends State<PostwriteScreen>
           ParagraphNode(
             id: 'madebyJaehun',
             text: AttributedText(''),
-            metadata: {'textAlign': 'center'},
+            metadata: {
+              'textAlign': 'left',
+              EditorConfig.titleNodeMetadataKey: true,
+            },
           ),
         ],
       );
@@ -206,12 +231,60 @@ class _PostwriteScreenState extends State<PostwriteScreen>
       editorService.markSavedSnapshot();
     });
 
-    // 진입 시 자동 키보드 상승 (autoShowKeyboardOnEntry == true일 때만)
-    if (widget.autoShowKeyboardOnEntry) {
+    // 진입 시 자동 키보드 상승 (이전에 작성하던 글이 있으면 키보드 올리지 않음)
+    if (widget.autoShowKeyboardOnEntry && widget.draftData == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _editorFocusNode.canRequestFocus) {
           _editorFocusNode.requestFocus();
         }
+      });
+    }
+
+    // 초기 draftData가 있으면 ResumeWritingBottomSheet 먼저 표시 (수정 모드에서는 생략)
+    if (widget.draftData != null && !widget.isEditMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showResumeWritingSheetForInitialDraft();
+      });
+    }
+  }
+
+  Future<void> _showResumeWritingSheetForInitialDraft() async {
+    if (widget.draftData == null) return;
+    final draft = widget.draftData!;
+
+    final choice = await ResumeWritingBottomSheet.show(
+      context,
+      title: draft.title,
+    );
+    if (!mounted) return;
+    if (choice == null) return;
+
+    await Future.delayed(const Duration(milliseconds: 350));
+    if (!mounted) return;
+
+    if (choice == ResumeWritingChoice.resume) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _editorFocusNode.requestFocus();
+      });
+    } else if (choice == ResumeWritingChoice.newDraft) {
+      await draftService.loadEmptyDocument(
+        editorService: editorService,
+        nodeComponentService: nodeComponentService,
+        dragService: dragService,
+      );
+      if (!mounted) return;
+      setState(() {
+        currentDraftId = DocumentRestoreService.getOrCreateDraftId(null);
+      });
+      editorService.markSavedSnapshot();
+
+      // 에디터 리빌드 완료 후 포커스(키보드 상승)
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _editorFocusNode.requestFocus();
       });
     }
   }
@@ -257,183 +330,216 @@ class _PostwriteScreenState extends State<PostwriteScreen>
 
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider<UploadService>.value(
+          value: widget.uploadService,
+        ),
+        ChangeNotifierProvider<IUploadService>.value(
+          value: widget.uploadService,
+        ),
         ChangeNotifierProvider.value(value: editorService),
         ChangeNotifierProvider.value(value: dragService),
         ChangeNotifierProvider.value(value: textStylingService),
         ChangeNotifierProvider.value(value: nodeComponentService),
       ],
-      child: PopScope(
-        canPop: false,
-        onPopInvokedWithResult: (didPop, result) async {
-          if (didPop) {
-            await _handleWillPop();
-          }
-        },
-
-        child: Scaffold(
-          resizeToAvoidBottomInset: false,
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          appBar: PostwriteAppBar(
-            editorService: editorService,
-            networkMode: widget.networkMode,
-            onSaveDraft: _saveDraft,
-            onLoadDraft: _showDraftList,
-            draftData: getCurrentDraftData(),
-          ),
-          body: Stack(
-            key: _editorBodyStackKey,
-            clipBehavior: Clip.none,
-            children: [
-              ScrollbarUtil.buildScrollbar(
-                controller: scrollController,
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (details) {
-                    _handleTapBelowLastSpecialNode(details.position);
-                  },
-                  // 슈퍼에디터 렌더링
-                  child: Builder(
-                    builder: (context) {
-                      final isDarkMode =
-                          Theme.of(context).brightness == Brightness.dark;
-                      final screenWidth = MediaQuery.sizeOf(context).width;
-                      return RepaintBoundary(
-                        child: ValueListenableBuilder<int>(
-                          valueListenable: editorService.historyRestoreVersion,
-                          builder: (_, version, __) => KeyedSubtree(
-                            key: ValueKey('editor_$version'),
-                            child: SuperEditor(
-                              gestureMode: Platform.isIOS
-                                  ? DocumentGestureMode.iOS
-                                  : DocumentGestureMode.android,
-                              editor: editor,
-                              focusNode: _editorFocusNode,
-                              stylesheet: _buildStylesheet(context),
-                              selectionStyle: SelectionStyles(
-                                selectionColor: Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.3),
-                                highlightEmptyTextBlocks: false,
-                              ),
-                              documentLayoutKey: _documentLayoutKey,
-                              scrollController: scrollController,
-                              documentOverlayBuilders: [
-                                const SuperEditorIosToolbarFocalPointDocumentLayerBuilder(),
-                                const SuperEditorIosHandlesDocumentLayerBuilder(
-                                  caretWidth: 0,
-                                ),
-                                const SuperEditorAndroidToolbarFocalPointDocumentLayerBuilder(),
-                                const SuperEditorAndroidHandlesDocumentLayerBuilder(
-                                  caretWidth: 0,
-                                ),
-                                SelectionBoxCaretOverlayBuilder(
-                                  caretStyle: CaretStyle(
-                                    width: 2,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                                  displayOnAllPlatforms: true,
-                                ),
-                              ],
-                              componentBuilders: [
-                                SingleImageComponentBuilder(
-                                  screenWidth: screenWidth,
-                                  dragService: dragService,
-                                  isDarkMode: isDarkMode,
-                                ),
-                                RowImageComponentBuilder(
-                                  screenWidth: screenWidth,
-                                  dragService: dragService,
-                                  isDarkMode: isDarkMode,
-                                ),
-                                PageViewImageComponentBuilder(
-                                  screenWidth: screenWidth,
-                                  dragService: dragService,
-                                  isDarkMode: isDarkMode,
-                                ),
-                                CustomParagraphComponentBuilder(
-                                  dragService: dragService,
-                                  editorService: editorService,
-                                ),
-                                DividerComponentBuilder(
-                                  dragService: dragService,
-                                  editor: editor,
-                                  focusNode: _editorFocusNode,
-                                ),
-                                LinkComponentBuilder(
-                                  dragService: dragService,
-                                  isDarkMode: isDarkMode,
-                                ),
-                                ClipComponentBuilder(
-                                  screenWidth: screenWidth,
-                                  dragService: dragService,
-                                  isEditing: true,
-                                  isDarkMode: isDarkMode,
-                                ),
-                                ...defaultComponentBuilders.where(
-                                  (builder) =>
-                                      builder.runtimeType.toString() !=
-                                      'ParagraphComponentBuilder',
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-
-              // 드래그 오버레이
-              Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: dragService,
-                  builder: (context, _) {
-                    return AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      switchInCurve: Curves.easeOut,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, animation) {
-                        return FadeTransition(opacity: animation, child: child);
-                      },
-                      child:
-                          (dragService.draggingNodeId != null &&
-                              !_keyboardVisibleNotifier.value)
-                          ? Stack(children: [buildDragOverlay()])
-                          : const SizedBox.shrink(key: ValueKey('empty')),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-
-          bottomNavigationBar: PostwriteBottomBar(
-            document: document,
-            editorService: editorService,
-            scrollController: scrollController,
-            textStylingService: textStylingService,
-            nodeComponentService: nodeComponentService,
-            keyboardVisibleNotifier: _keyboardVisibleNotifier,
-            onDismissKeyboard: () {
-              dismissKeyboard();
+      child: Builder(
+        builder: (providerContext) {
+          editorService.setContext(providerContext);
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, result) async {
+              // canPop: false이므로 didPop은 항상 false (팝이 막혀 있음)
+              // 사용자가 뒤로가기 시도 시 나가기 로직(다이얼로그 등) 실행
+              if (!didPop) {
+                await _handleWillPop();
+              }
             },
-            onDeleteNode: _deleteNode,
-            onShowDraftList: _showDraftList,
-            onEditImage: (selectedId, node) {
-              nodeComponentService.editImage(
-                context: context,
-                imageId: selectedId,
-                node: node,
+
+            child: Scaffold(
+              resizeToAvoidBottomInset: false,
+              backgroundColor: Theme.of(context).colorScheme.surface,
+              appBar: PostwriteAppBar(
                 editorService: editorService,
+                networkMode: widget.networkMode,
+                onSaveDraft: _saveDraft,
+                onLoadDraft: _showDraftList,
+                draftData: getCurrentDraftData(),
+                onPublish: widget.onPublish,
+                isEditMode: widget.isEditMode,
+                existingPostId: widget.isEditMode ? widget.draftData?.id : null,
+              ),
+              body: Stack(
+                key: _editorBodyStackKey,
+                clipBehavior: Clip.none,
+                children: [
+                  ScrollbarUtil.buildScrollbar(
+                    controller: scrollController,
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (details) {
+                        _handleTapBelowLastSpecialNode(details.position);
+                      },
+                      // 슈퍼에디터 렌더링
+                      child: Builder(
+                        builder: (context) {
+                          final isDarkMode =
+                              Theme.of(context).brightness == Brightness.dark;
+                          final screenWidth = MediaQuery.sizeOf(context).width;
+                          final handleColor = Theme.of(
+                            context,
+                          ).colorScheme.primary;
+                          return RepaintBoundary(
+                            child: ValueListenableBuilder<int>(
+                              valueListenable:
+                                  editorService.historyRestoreVersion,
+                              builder: (_, version, __) => _EditorWithHandleColor(
+                                handleColor: handleColor,
+                                child: KeyedSubtree(
+                                  key: ValueKey('editor_$version'),
+                                  child: SuperEditor(
+                                    gestureMode: Platform.isIOS
+                                        ? DocumentGestureMode.iOS
+                                        : DocumentGestureMode.android,
+                                    editor: editor,
+                                    focusNode: _editorFocusNode,
+                                    keyboardActions: [
+                                      backspaceClearEmptyListParagraphWhenFirstNode,
+                                      ...defaultKeyboardActions,
+                                    ],
+                                    stylesheet: _buildStylesheet(context),
+                                    selectionStyle: SelectionStyles(
+                                      selectionColor: Theme.of(context)
+                                          .colorScheme
+                                          .primary
+                                          .withValues(alpha: 0.3),
+                                      highlightEmptyTextBlocks: false,
+                                    ),
+                                    documentLayoutKey: _documentLayoutKey,
+                                    scrollController: scrollController,
+                                    documentOverlayBuilders: [
+                                      const SuperEditorIosToolbarFocalPointDocumentLayerBuilder(),
+                                      SuperEditorIosHandlesDocumentLayerBuilder(
+                                        handleColor: handleColor,
+                                        caretWidth: 0,
+                                      ),
+                                      const SuperEditorAndroidToolbarFocalPointDocumentLayerBuilder(),
+                                      SuperEditorAndroidHandlesDocumentLayerBuilder(
+                                        caretColor: handleColor,
+                                        caretWidth: 0,
+                                      ),
+                                      SelectionBoxCaretOverlayBuilder(
+                                        caretStyle: CaretStyle(
+                                          width: 2,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                        ),
+                                        displayOnAllPlatforms: true,
+                                      ),
+                                    ],
+                                    componentBuilders: [
+                                      SingleImageComponentBuilder(
+                                        screenWidth: screenWidth,
+                                        dragService: dragService,
+                                        isDarkMode: isDarkMode,
+                                      ),
+                                      RowImageComponentBuilder(
+                                        screenWidth: screenWidth,
+                                        dragService: dragService,
+                                        isDarkMode: isDarkMode,
+                                      ),
+                                      PageViewImageComponentBuilder(
+                                        screenWidth: screenWidth,
+                                        dragService: dragService,
+                                        isDarkMode: isDarkMode,
+                                      ),
+                                      CustomParagraphComponentBuilder(
+                                        dragService: dragService,
+                                        editorService: editorService,
+                                      ),
+                                      DividerComponentBuilder(
+                                        dragService: dragService,
+                                        editor: editor,
+                                        focusNode: _editorFocusNode,
+                                      ),
+                                      LinkComponentBuilder(
+                                        dragService: dragService,
+                                        isDarkMode: isDarkMode,
+                                      ),
+                                      ClipComponentBuilder(
+                                        screenWidth: screenWidth,
+                                        dragService: dragService,
+                                        isEditing: true,
+                                        isDarkMode: isDarkMode,
+                                      ),
+                                      ...defaultComponentBuilders.where(
+                                        (builder) =>
+                                            builder.runtimeType.toString() !=
+                                            'ParagraphComponentBuilder',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+
+                  // 드래그 오버레이
+                  Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: dragService,
+                      builder: (context, _) {
+                        return AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          switchInCurve: Curves.easeOut,
+                          switchOutCurve: Curves.easeIn,
+                          transitionBuilder: (child, animation) {
+                            return FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            );
+                          },
+                          child:
+                              (dragService.draggingNodeId != null &&
+                                  !_keyboardVisibleNotifier.value)
+                              ? Stack(children: [buildDragOverlay()])
+                              : const SizedBox.shrink(key: ValueKey('empty')),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+
+              bottomNavigationBar: PostwriteBottomBar(
                 document: document,
-              );
-            },
-            onChangeMediaAlignment: _changeMediaAlignment,
-          ),
-        ),
+                editorService: editorService,
+                scrollController: scrollController,
+                textStylingService: textStylingService,
+                nodeComponentService: nodeComponentService,
+                keyboardVisibleNotifier: _keyboardVisibleNotifier,
+                onDismissKeyboard: () {
+                  dismissKeyboard();
+                },
+                onDeleteNode: _deleteNode,
+                onShowDraftList: _showDraftList,
+                onEditImage: (selectedId, node) {
+                  nodeComponentService.editImage(
+                    context: context,
+                    imageId: selectedId,
+                    node: node,
+                    editorService: editorService,
+                    document: document,
+                  );
+                },
+                onChangeMediaAlignment: _changeMediaAlignment,
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -464,7 +570,7 @@ class _PostwriteScreenState extends State<PostwriteScreen>
       onShowBodyRequiredDialog: () async {
         await DialogUtils.showInfoDialog(
           context,
-          title: context.tr('editor_enter_content_first'),
+          title: context.tr('editor_content_required'),
           message: context.tr('editor_body_required'),
         );
       },
@@ -472,7 +578,7 @@ class _PostwriteScreenState extends State<PostwriteScreen>
         final titleText = await DialogUtils.showTextInputDialog(
           context,
           title: context.tr('editor_save_draft'),
-          hintText: context.tr('editor_title_required_for_draft'),
+          hintText: context.tr('editor_title_required'),
           confirmText: context.tr('editor_save'),
           cancelText: context.tr('editor_cancel'),
         );
@@ -510,7 +616,11 @@ class _PostwriteScreenState extends State<PostwriteScreen>
               await handleDraftLoaded(
                 draftId: draftId,
                 onDraftIdChanged: (id) {
-                  currentDraftId = id;
+                  if (mounted) {
+                    setState(() {
+                      currentDraftId = id;
+                    });
+                  }
                 },
                 onError: () {
                   SnackbarUtil.showError(
@@ -533,5 +643,68 @@ class _PostwriteScreenState extends State<PostwriteScreen>
         SnackbarUtil.showError(context, context.tr('editor_draft_list_failed'));
       }
     }
+  }
+}
+
+/// SuperEditor를 감싸서 다크모드에서도 셀렉션 핸들 색상이 테마 primary에 맞게 표시되도록 합니다.
+class _EditorWithHandleColor extends StatefulWidget {
+  const _EditorWithHandleColor({
+    required this.handleColor,
+    required this.child,
+  });
+
+  final Color handleColor;
+  final Widget child;
+
+  @override
+  State<_EditorWithHandleColor> createState() => _EditorWithHandleColorState();
+}
+
+class _EditorWithHandleColorState extends State<_EditorWithHandleColor> {
+  late final SuperEditorAndroidControlsController _androidController;
+  late final SuperEditorIosControlsController _iosController;
+
+  @override
+  void initState() {
+    super.initState();
+    _androidController = SuperEditorAndroidControlsController(
+      controlsColor: widget.handleColor,
+    );
+    _iosController = SuperEditorIosControlsController(
+      handleColor: widget.handleColor,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_EditorWithHandleColor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.handleColor != widget.handleColor) {
+      _androidController.dispose();
+      _iosController.dispose();
+      _androidController = SuperEditorAndroidControlsController(
+        controlsColor: widget.handleColor,
+      );
+      _iosController = SuperEditorIosControlsController(
+        handleColor: widget.handleColor,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _androidController.dispose();
+    _iosController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SuperEditorAndroidControlsScope(
+      controller: _androidController,
+      child: SuperEditorIosControlsScope(
+        controller: _iosController,
+        child: widget.child,
+      ),
+    );
   }
 }

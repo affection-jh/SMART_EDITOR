@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
+import '../utils/shimmer_box.dart';
 import '../../../editor/utils/editor_localization.dart';
 
 enum GroupImageLayout {
@@ -13,7 +14,8 @@ enum GroupImageLayout {
 }
 
 /// 그룹 이미지 레이아웃 선택 화면 (모달 바텀시트)
-class GroupImageLayoutSelector extends StatelessWidget {
+/// asset별 썸네일 Future를 한 번만 생성해 재사용 → 리빌드 시 깜빡임 방지
+class GroupImageLayoutSelector extends StatefulWidget {
   const GroupImageLayoutSelector({
     super.key,
     required this.previewAssets,
@@ -32,164 +34,10 @@ class GroupImageLayoutSelector extends StatelessWidget {
   onSelected;
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final imageCount = previewAssets.length;
-
-    // 이미지 개수에 따라 표시할 레이아웃 결정
-    final showGrid2 = _shouldShowGrid2(imageCount);
-    final showGrid3 = _shouldShowGrid3(imageCount);
-    final showPageView = _shouldShowPageView(imageCount);
-
-    return Scaffold(
-      backgroundColor: colorScheme.surface,
-      appBar: AppBar(
-        scrolledUnderElevation: 0,
-        backgroundColor: colorScheme.surface,
-        elevation: 0,
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.of(context).pop(),
-          child: Icon(
-            Icons.close,
-            color: colorScheme.onSurface.withOpacity(0.6),
-            size: 24,
-          ),
-        ),
-        title: Text(
-          context.tr('select_layout'),
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: colorScheme.onSurface,
-          ),
-        ),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 20),
-
-            // 레이아웃 옵션들
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  children: [
-                    // ✅ "개별 이미지" 섹션: 프리뷰 없이 타이틀만
-                    _LayoutSection(
-                      title: context.tr('individual_images'),
-                      previewAssets: previewAssets,
-                      previewLayout: GroupImageLayout.individual,
-                      onTap: () async {
-                        if (!context.mounted) return;
-                        if (onSelected != null) {
-                          await onSelected!(
-                            context,
-                            GroupImageLayout.individual,
-                          );
-                          return;
-                        }
-                        Navigator.of(context).pop(GroupImageLayout.individual);
-                      },
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 2열 그리드
-                    if (showGrid2)
-                      _LayoutSection(
-                        title: context.tr('grid_2_column'),
-                        previewAssets: previewAssets,
-                        previewLayout: GroupImageLayout.grid2,
-                        onTap: () async {
-                          if (!context.mounted) return;
-                          if (onSelected != null) {
-                            await onSelected!(context, GroupImageLayout.grid2);
-                            return;
-                          }
-                          Navigator.of(context).pop(GroupImageLayout.grid2);
-                        },
-                      ),
-                    if (showGrid2) const SizedBox(height: 16),
-
-                    // 3열 그리드
-                    if (showGrid3)
-                      _LayoutSection(
-                        title: context.tr('grid_3_column'),
-                        previewAssets: previewAssets,
-                        previewLayout: GroupImageLayout.grid3,
-                        onTap: () async {
-                          if (!context.mounted) return;
-                          if (onSelected != null) {
-                            await onSelected!(context, GroupImageLayout.grid3);
-                            return;
-                          }
-                          Navigator.of(context).pop(GroupImageLayout.grid3);
-                        },
-                      ),
-                    if (showGrid3) const SizedBox(height: 16),
-
-                    // 페이지뷰
-                    if (showPageView)
-                      _LayoutSection(
-                        title: context.tr('pageview_layout'),
-                        previewAssets: previewAssets,
-                        previewLayout: GroupImageLayout.pageview,
-                        onTap: () async {
-                          if (!context.mounted) return;
-                          if (onSelected != null) {
-                            await onSelected!(
-                              context,
-                              GroupImageLayout.pageview,
-                            );
-                            return;
-                          }
-                          Navigator.of(context).pop(GroupImageLayout.pageview);
-                        },
-                      ),
-
-                    const SizedBox(height: 30), // 하단 여백
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 2열 그리드 표시 여부 (짝수 개수일 때만)
-  bool _shouldShowGrid2(int imageCount) {
-    // 2개: 표시 (2열 1행)
-    // 3개: 숨김 (홀수)
-    // 4개: 표시 (2열 2행)
-    // 5개: 숨김 (홀수)
-    // 6개 이상: 짝수만 표시 (2열 3행)
-    return imageCount >= 2 && imageCount % 2 == 0;
-  }
-
-  /// 3열 그리드 표시 여부
-  bool _shouldShowGrid3(int imageCount) {
-    // 2개: 숨김 (3열이 필요없음)
-    // 3개: 표시 (3열 1행)
-    // 4개: 표시 (3열 2행, 마지막 1개)
-    // 5개: 숨김 (3열로는 어색함)
-    // 6개 이상: 표시 (3열 2행)
-    return imageCount >= 3 && imageCount % 3 == 0;
-  }
-
-  /// 페이지뷰 표시 여부
-  bool _shouldShowPageView(int imageCount) {
-    // 모든 경우에 표시 (제한 없음)
-    return imageCount >= 2;
-  }
+  State<GroupImageLayoutSelector> createState() =>
+      _GroupImageLayoutSelectorState();
 
   /// ✅ 공통 메서드: 그룹 이미지 레이아웃 선택 전체 화면 표시
-  /// - AssetEntity만 사용 (파일 기반 프리뷰 제거)
-  /// - 전체 화면으로 변경하여 피커 화면과 동시에 닫을 수 있도록 함
-  /// - onSelected 콜백이 제공되면 콜백에서 모든 처리를 완료한 후 닫기
   static Future<void> showLayoutSelector({
     required BuildContext context,
     required List<AssetEntity> previewAssets,
@@ -218,7 +66,6 @@ class GroupImageLayoutSelector extends StatelessWidget {
   }
 
   /// ✅ 편집된 이미지(bytes)용 레이아웃 선택 메서드
-  /// - simple_image_editor_screen에서 사용 (AssetEntity가 없는 경우)
   static Future<GroupImageLayout?> showLayoutSelectorForBytes({
     required BuildContext context,
     required List<Uint8List> previewBytes,
@@ -262,6 +109,160 @@ class GroupImageLayoutSelector extends StatelessWidget {
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return FadeTransition(opacity: animation, child: child);
         },
+      ),
+    );
+  }
+}
+
+class _GroupImageLayoutSelectorState extends State<GroupImageLayoutSelector> {
+  /// asset.id별 Future 한 번만 생성 → FutureBuilder가 같은 Future를 쓰면 리빌드 시 깜빡임 없음
+  final Map<String, Future<Uint8List?>> _thumbnailFutureCache = {};
+  static const int _kPreviewThumbSize = 600;
+
+  Future<Uint8List?> _thumbnailFuture(AssetEntity asset) {
+    return _thumbnailFutureCache.putIfAbsent(
+      asset.id,
+      () => asset.thumbnailDataWithSize(
+        const ThumbnailSize(_kPreviewThumbSize, _kPreviewThumbSize),
+      ),
+    );
+  }
+
+  bool _shouldShowGrid2(int imageCount) {
+    return imageCount >= 2 && imageCount % 2 == 0;
+  }
+
+  bool _shouldShowGrid3(int imageCount) {
+    return imageCount >= 3 && imageCount % 3 == 0;
+  }
+
+  bool _shouldShowPageView(int imageCount) {
+    return imageCount >= 2;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final imageCount = widget.previewAssets.length;
+    final showGrid2 = _shouldShowGrid2(imageCount);
+    final showGrid3 = _shouldShowGrid3(imageCount);
+    final showPageView = _shouldShowPageView(imageCount);
+
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: AppBar(
+        scrolledUnderElevation: 0,
+        backgroundColor: colorScheme.surface,
+        elevation: 0,
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).pop(),
+          child: Icon(
+            Icons.close,
+            color: colorScheme.onSurface.withOpacity(0.6),
+            size: 24,
+          ),
+        ),
+        title: Text(
+          context.tr('select_layout'),
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            color: colorScheme.onSurface,
+          ),
+        ),
+        centerTitle: true,
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const SizedBox(height: 20),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    _LayoutSection(
+                      title: context.tr('individual_images'),
+                      previewAssets: widget.previewAssets,
+                      previewLayout: GroupImageLayout.individual,
+                      getThumbnailFuture: _thumbnailFuture,
+                      onTap: () async {
+                        if (!context.mounted) return;
+                        if (widget.onSelected != null) {
+                          await widget.onSelected!(
+                            context,
+                            GroupImageLayout.individual,
+                          );
+                          return;
+                        }
+                        Navigator.of(context).pop(GroupImageLayout.individual);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    if (showGrid2)
+                      _LayoutSection(
+                        title: context.tr('grid_2_column'),
+                        previewAssets: widget.previewAssets,
+                        previewLayout: GroupImageLayout.grid2,
+                        getThumbnailFuture: _thumbnailFuture,
+                        onTap: () async {
+                          if (!context.mounted) return;
+                          if (widget.onSelected != null) {
+                            await widget.onSelected!(
+                              context,
+                              GroupImageLayout.grid2,
+                            );
+                            return;
+                          }
+                          Navigator.of(context).pop(GroupImageLayout.grid2);
+                        },
+                      ),
+                    if (showGrid2) const SizedBox(height: 16),
+                    if (showGrid3)
+                      _LayoutSection(
+                        title: context.tr('grid_3_column'),
+                        previewAssets: widget.previewAssets,
+                        previewLayout: GroupImageLayout.grid3,
+                        getThumbnailFuture: _thumbnailFuture,
+                        onTap: () async {
+                          if (!context.mounted) return;
+                          if (widget.onSelected != null) {
+                            await widget.onSelected!(
+                              context,
+                              GroupImageLayout.grid3,
+                            );
+                            return;
+                          }
+                          Navigator.of(context).pop(GroupImageLayout.grid3);
+                        },
+                      ),
+                    if (showGrid3) const SizedBox(height: 16),
+                    if (showPageView)
+                      _LayoutSection(
+                        title: context.tr('pageview_layout'),
+                        previewAssets: widget.previewAssets,
+                        previewLayout: GroupImageLayout.pageview,
+                        getThumbnailFuture: _thumbnailFuture,
+                        onTap: () async {
+                          if (!context.mounted) return;
+                          if (widget.onSelected != null) {
+                            await widget.onSelected!(
+                              context,
+                              GroupImageLayout.pageview,
+                            );
+                            return;
+                          }
+                          Navigator.of(context).pop(GroupImageLayout.pageview);
+                        },
+                      ),
+                    const SizedBox(height: 30),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -589,6 +590,65 @@ class _LayoutSectionForBytes extends StatelessWidget {
   }
 }
 
+/// PageView + 현재 페이지 인디케이터 (상태 유지)
+class _PageViewPreviewContent extends StatefulWidget {
+  final int itemCount;
+  final Widget Function(int index) itemBuilder;
+
+  const _PageViewPreviewContent({
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  @override
+  State<_PageViewPreviewContent> createState() =>
+      _PageViewPreviewContentState();
+}
+
+class _PageViewPreviewContentState extends State<_PageViewPreviewContent> {
+  int _currentPage = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final itemCount = widget.itemCount;
+    return SizedBox(
+      height: 160,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          PageView.builder(
+            itemCount: itemCount,
+            controller: PageController(viewportFraction: 0.7),
+            padEnds: false,
+            onPageChanged: (index) {
+              setState(() => _currentPage = index);
+            },
+            itemBuilder: (context, index) => widget.itemBuilder(index),
+          ),
+          Positioned(
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.6),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '${_currentPage + 1}/$itemCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// ✅ 정형화된 레이아웃 섹션: 타이틀 + 프리뷰 + 우측 화살표
 class _LayoutSection extends StatelessWidget {
   final String title;
@@ -596,11 +656,15 @@ class _LayoutSection extends StatelessWidget {
   final List<AssetEntity> previewAssets;
   final GroupImageLayout previewLayout;
 
+  /// asset별 Future 한 번만 반환 (State에서 캐시) → 같은 Future로 깜빡임 방지
+  final Future<Uint8List?> Function(AssetEntity) getThumbnailFuture;
+
   const _LayoutSection({
     required this.title,
     required this.onTap,
     required this.previewLayout,
     required this.previewAssets,
+    required this.getThumbnailFuture,
   });
 
   @override
@@ -760,157 +824,69 @@ class _LayoutSection extends StatelessWidget {
   }
 
   Widget _buildPageViewPreview() {
-    return StatefulBuilder(
-      builder: (context, setState) {
-        int currentPage = 0;
-        final itemCount = previewAssets.length;
-
-        return SizedBox(
-          height: 160,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // 실제 PageView
-              PageView.builder(
-                itemCount: itemCount,
-                controller: PageController(viewportFraction: 0.7),
-                padEnds: false,
-                onPageChanged: (index) {
-                  setState(() {
-                    currentPage = index;
-                  });
-                },
-                itemBuilder: (context, index) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _buildPreviewAsset(
-                        previewAssets[index],
-                        height: 160,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              // 인디케이터
-              Positioned(
-                bottom: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.6),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${currentPage + 1}/$itemCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    return _PageViewPreviewContent(
+      itemCount: previewAssets.length,
+      itemBuilder: (index) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: _buildPreviewAsset(previewAssets[index], height: 160),
+        ),
+      ),
     );
   }
 
-  /// 🎯 AssetEntity를 사용한 빠른 썸네일 표시
+  /// 🎯 State에서 캐시한 Future 사용 → 리빌드해도 같은 Future라 깜빡임 없음
   Widget _buildPreviewAsset(AssetEntity asset, {required double height}) {
-    return Builder(
-      builder: (context) {
-        final thumbnailSize = (height * MediaQuery.of(context).devicePixelRatio)
-            .round()
-            .clamp(400, 800);
+    final future = getThumbnailFuture(asset);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: FutureBuilder<Uint8List?>(
+          future: future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return ShimmerBox(
+                width: double.infinity,
+                height: height,
+                borderRadius: BorderRadius.circular(4),
+              );
+            }
+            if (snapshot.hasError || !snapshot.hasData) {
+              return _buildPreviewPlaceholder(context, height);
+            }
+            return Image.memory(
+              snapshot.data!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  _buildPreviewPlaceholder(context, height),
+            );
+          },
+        ),
+      ),
+    );
+  }
 
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: SizedBox(
-            height: height,
-            width: double.infinity,
-            child: FutureBuilder<Uint8List?>(
-              future: asset.thumbnailDataWithSize(
-                ThumbnailSize(thumbnailSize, thumbnailSize),
-              ),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return Container(
-                    height: height,
-                    width: double.infinity,
-                    color: Colors.grey.shade300,
-                    child: const Center(child: CupertinoActivityIndicator()),
-                  );
-                }
-                if (snapshot.hasError || !snapshot.hasData) {
-                  return Container(
-                    height: height,
-                    width: double.infinity,
-                    color: Colors.grey.shade300,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.broken_image,
-                            color: Colors.grey,
-                            size: 24,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            context.tr('load_failed_text'),
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-                return Image.memory(
-                  snapshot.data!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      height: height,
-                      width: double.infinity,
-                      color: Colors.grey.shade300,
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.broken_image,
-                              color: Colors.grey,
-                              size: 24,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              context.tr('load_failed_text'),
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
+  static Widget _buildPreviewPlaceholder(BuildContext context, double height) {
+    return Container(
+      height: height,
+      width: double.infinity,
+      color: Colors.grey.shade300,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.broken_image, color: Colors.grey, size: 24),
+            const SizedBox(height: 4),
+            Text(
+              context.tr('editor_load_failed'),
+              style: const TextStyle(fontSize: 10, color: Colors.grey),
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
 }

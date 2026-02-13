@@ -9,11 +9,12 @@ import '../../media/utils/shimmer_box.dart';
 import '../../editor/service/drag_service.dart';
 import '../../editor/service/node_component_service.dart';
 import '../config/editor_config.dart' as NodeTypeChecker;
-import '../../upload/upload_service_interface.dart';
-import '../../upload/upload_service.dart';
+import '../../upload/service/upload_service_interface.dart';
+import '../../upload/service/upload_service.dart';
 
 import '../../editor/config/drop_line_config.dart';
 import '../config/editor_config.dart';
+import '../postreader/image_detail_screen.dart';
 import 'package:super_editor/super_editor.dart';
 
 import 'package:flutter/material.dart';
@@ -205,7 +206,7 @@ void pauseAllVideosExcept(String keepKey) {
 /// 🎯 개별 뮤트 정책: 각 비디오는 개별적으로 제어되므로 이 함수는 사용하지 않음
 /// (표준 방식: 각 위젯이 자체 컨트롤러를 관리)
 Future<void> muteAllVideos() async {
-  debugPrint('[ClipComponent] 🔇 muteAllVideos 호출됨 - 모든 비디오 음소거');
+  debugPrint('[ClipComponent]  muteAllVideos 호출됨 - 모든 비디오 음소거');
 
   // ✅ 프록시 기반(에디터/리더) 컨트롤러 음소거
   for (final entry in videoPlayerControllers.entries) {
@@ -220,7 +221,7 @@ Future<void> muteAllVideos() async {
     }
   }
 
-  // ✅ 외부 컨트롤러들 음소거
+  // 부가적인 컨트롤러들 음소거
   final externals = _externalVideoControllers.toList(growable: false);
   for (final c in externals) {
     try {
@@ -233,7 +234,7 @@ Future<void> muteAllVideos() async {
     }
   }
 
-  debugPrint('[ClipComponent] 🔇 muteAllVideos 완료');
+  debugPrint('[ClipComponent]  muteAllVideos 완료');
 }
 
 /// 텍스트와 독립적인 핀 블록 노드
@@ -2709,6 +2710,34 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
                   color: Colors.white,
                   size: 16,
                 ),
+              ),
+            ),
+          ),
+        // 리더 모드: 자세히 보기(풀스크린) 버튼
+        if (!widget.isEditing &&
+            (widget.url.isNotEmpty || widget.localPath.isNotEmpty) &&
+            !shouldShowSpinner)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: GestureDetector(
+              onTap: () {
+                final mediaUrl = widget.url.isNotEmpty
+                    ? widget.url
+                    : 'file://${widget.localPath}';
+                ImageDetailScreen.push(
+                  context,
+                  imageUrls: [mediaUrl],
+                  initialIndex: 0,
+                );
+              },
+              child: Container(
+                padding: EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.6),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.fullscreen, color: Colors.white, size: 16),
               ),
             ),
           ),

@@ -39,6 +39,8 @@ class LinkMetaFetcher {
     try {
       final client = HttpClient();
       client.connectionTimeout = const Duration(seconds: 6);
+      // 🎯 일부 사이트(자체 서명/만료 등)는 인증서 검증 실패로 메타 조회가 불가 → 링크 미리보기용으로만 검증 완화
+      client.badCertificateCallback = (_, __, ___) => true;
       final req = await client.getUrl(Uri.parse(url));
       req.followRedirects = true;
       req.headers.add(
@@ -73,17 +75,33 @@ class LinkMetaFetcher {
     }
   }
 
+  /// HTML 엔티티 디코딩 (og:title, og:description 등에서 &amp; &lt; 등 복원)
+  static String decodeHtmlEntities(String? text) {
+    if (text == null || text.isEmpty) return text ?? '';
+    return text
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'");
+  }
+
   /// HTML에서 메타데이터 파싱
   static LinkMeta? _parseMeta(String html) {
     // Open Graph 우선, 없으면 일반 메타 태그 사용
-    final ogTitle =
+    final rawTitle =
         _extractOgTag(html, 'og:title') ?? _extractMetaTag(html, 'title');
-    final ogDesc =
+    final rawDesc =
         _extractOgTag(html, 'og:description') ??
         _extractMetaTag(html, 'description');
     final ogImage = _extractOgTag(html, 'og:image');
 
-    return LinkMeta(title: ogTitle, description: ogDesc, thumbnailUrl: ogImage);
+    return LinkMeta(
+      title: rawTitle != null ? decodeHtmlEntities(rawTitle) : null,
+      description: rawDesc != null ? decodeHtmlEntities(rawDesc) : null,
+      thumbnailUrl: ogImage,
+    );
   }
 
   /// Open Graph 태그 추출

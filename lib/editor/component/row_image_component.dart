@@ -12,7 +12,8 @@ import '../../media/utils/image_size_util.dart';
 import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../utils/edit_image_cache_manager.dart';
-import '../../upload/upload_service_interface.dart';
+import '../postreader/image_detail_screen.dart';
+import '../../upload/service/upload_service_interface.dart';
 import 'dart:ui' as ui;
 import 'package:super_editor/super_editor.dart';
 import 'dart:math' as math;
@@ -255,6 +256,9 @@ class _ImageRowComponentState extends State<ImageRowComponent>
   late final AnimationController _scatterCtrl;
   bool _scatterActive = false;
   bool _wasSpoilerVisible = false;
+
+  // 🎯 보기 모드: 탭 위치 저장 (자세히보기에서 어떤 이미지 열지 판별)
+  Offset? _lastTapGlobalPosition;
 
   EditorService? _cachedEditorService;
   bool _editorServiceInitialized = false;
@@ -755,6 +759,29 @@ class _ImageRowComponentState extends State<ImageRowComponent>
     final bool hasImageAbove = _hasNeighborImage(doc, widget.nodeId, -1);
     final bool hasImageBelow = _hasNeighborImage(doc, widget.nodeId, 1);
 
+    // 🎯 보기 모드에서 스포일러/자세히보기 분기 위해 선계산
+    bool isRowSpoiler = false;
+    if (!widget.isEditing) {
+      try {
+        final node = doc?.getNodeById(widget.nodeId);
+        Map<String, dynamic>? meta;
+        if (node is ImageRowNode) meta = node.metadata;
+        isRowSpoiler = context.select<NodeComponentService, bool>(
+          (s) => s.shouldShowImageSpoiler(widget.nodeId, meta),
+        );
+      } catch (_) {}
+    }
+
+    // 🎯 네트워크 모드 + 업로드 중: 드래그(스왑/레이아웃 변경) 철저히 차단
+    bool isUploading = false;
+    if (widget.isEditing) {
+      try {
+        isUploading = context.select<IUploadService, bool>(
+          (service) => service.hasActiveUploadForRef(widget.nodeId),
+        );
+      } catch (_) {}
+    }
+
     final theme = Theme.of(context).colorScheme;
     return RepaintBoundary(
       child: Column(
@@ -809,7 +836,11 @@ class _ImageRowComponentState extends State<ImageRowComponent>
                           }
                         }
                       }
-                    : null,
+                    : (!widget.isEditing
+                        ? (details) {
+                            _lastTapGlobalPosition = details.globalPosition;
+                          }
+                        : null),
                 onTap: widget.isEditing && widget.dragService != null
                     ? () {
                         // 🎯 특수 노드 사이 클릭이면 셀렉 보류
@@ -845,13 +876,38 @@ class _ImageRowComponentState extends State<ImageRowComponent>
                           });
                         }
                       }
-                    : null,
-                onLongPressStart: widget.isEditing && widget.dragService != null
+                    : (!widget.isEditing
+                        ? () {
+                            // 🎯 보기 모드: 스포일러가 있으면 해제, 없으면 자세히 보기
+                            if (isRowSpoiler) {
+                              context
+                                  .read<NodeComponentService>()
+                                  .setSpoiler(widget.nodeId, false);
+                            } else {
+                              final node = doc?.getNodeById(widget.nodeId);
+                              int initialIndex = 0;
+                              if (node is ImageRowNode &&
+                                  widget.dragService != null) {
+                                initialIndex = _findClickedImageIndex(
+                                      node,
+                                      _lastTapGlobalPosition ?? Offset.zero,
+                                    ) ??
+                                    0;
+                              }
+                              ImageDetailScreen.push(
+                                context,
+                                imageUrls: List.from(widget.imageUrls),
+                                initialIndex: initialIndex,
+                              );
+                            }
+                          }
+                        : null),
+                onLongPressStart: widget.isEditing &&
+                        widget.dragService != null &&
+                        !isUploading
                     ? (details) {
-                        // 🎯 키보드 내리기 + 포커스 해제 (드래그 시작 시)
                         FocusManager.instance.primaryFocus?.unfocus();
                         FocusScope.of(context).unfocus();
-                        // 이미지 인덱스 찾기
                         final node = doc?.getNodeById(widget.nodeId);
                         if (node is ImageRowNode) {
                           final imageIndex = _findClickedImageIndex(
@@ -863,14 +919,12 @@ class _ImageRowComponentState extends State<ImageRowComponent>
                           final isRowSelected =
                               imageService.selectedImageId == widget.nodeId;
                           if (isRowSelected) {
-                            // 선택되어 있으면 바로 드래그
                             widget.dragService?.startDrag(
                               widget.nodeId,
                               context,
                               details.globalPosition,
                             );
                           } else {
-                            // 선택 안 되어 있으면 분리 정보 설정 후 드래그
                             if (imageIndex != null) {
                               widget.dragService?.startDrag(
                                 widget.nodeId,
@@ -887,19 +941,21 @@ class _ImageRowComponentState extends State<ImageRowComponent>
                       }
                     : null,
                 onLongPressMoveUpdate:
-                    widget.isEditing && widget.dragService != null
+                    widget.isEditing &&
+                            widget.dragService != null &&
+                            !isUploading
                     ? (details) {
-                        // 드래그 업데이트 (auto-scroll은 DragService 내부에서 처리)
                         widget.dragService?.updateDrag(
                           details.globalPosition,
                           context,
                         );
                       }
                     : null,
-                onLongPressEnd: widget.isEditing && widget.dragService != null
+                onLongPressEnd: widget.isEditing &&
+                        widget.dragService != null &&
+                        !isUploading
                     ? (_) {
                         widget.dragService?.endDrag();
-                        // 🎯 드래그 종료 시 선택 해제
                         context.read<NodeComponentService>().selectNode(null);
                         widget.dragService?.invalidateNodeRectCache();
                       }
@@ -1156,12 +1212,19 @@ class _ImageRowComponentState extends State<ImageRowComponent>
                                 !isSpoilerFlag &&
                                 _scatterCtrl.status !=
                                     AnimationStatus.forward) {
-                              _scatterActive = true;
-                              _scatterCtrl
-                                ..reset()
-                                ..forward();
+                              _wasSpoilerVisible = isSpoilerFlag;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _scatterActive = true;
+                                });
+                                _scatterCtrl
+                                  ..reset()
+                                  ..forward();
+                              });
+                            } else {
+                              _wasSpoilerVisible = isSpoilerFlag;
                             }
-                            _wasSpoilerVisible = isSpoilerFlag;
 
                             if (!isSpoilerFlag && !_scatterActive) {
                               return const SizedBox.shrink();

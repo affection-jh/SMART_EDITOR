@@ -12,9 +12,9 @@ import '../utils/editor_localization.dart';
 import '../../media/editor/video_specs.dart';
 import '../../media/screens/group_image_layout_screen.dart';
 import '../../media/screens/media_picker_screen.dart';
-import '../../upload/types/upload_types.dart';
-import '../../upload/upload_service.dart';
-import '../../upload/video_upload_utils.dart';
+import '../../upload/core/upload_types.dart';
+import '../../upload/service/upload_service.dart';
+import '../../upload/utils/video_upload_utils.dart';
 
 /// 에디터의 미디어(이미지/영상) 업로드를 담당하는 핸들러
 class MediaUploadHandler {
@@ -42,7 +42,7 @@ class MediaUploadHandler {
       debugPrint('[MediaUploadHandler] 비디오 정리 실패: $e');
     }
 
-    await Navigator.of(context).push<MediaPickerResult>(
+    final result = await Navigator.of(context).push<MediaPickerResult>(
       PageRouteBuilder(
         pageBuilder: (context, animation, secondaryAnimation) =>
             MediaPickerScreen(
@@ -51,36 +51,7 @@ class MediaUploadHandler {
               enableToggle: true,
               onMediaSelected: (file) {},
               onCancel: () {},
-              // ✅ "노드 먼저 추가 → 잠깐 여유 → pop" 방식으로 UX 안정화
-              onBeforePop: (result) async {
-                if (!this.context.mounted) return;
-                // ✅ 로컬 모드: 업로드 없이 로컬 경로로만 노드 추가
-                if (!editorService.networkMode) {
-                  if (result.selectedMediaType == MediaType.video) {
-                    await _insertLocalVideo(result);
-                    onMediaAdded?.call();
-                    onUploadComplete?.call();
-                    return;
-                  }
-                  await _insertLocalImages(result);
-                  onMediaAdded?.call();
-                  onUploadComplete?.call();
-                  return;
-                }
-
-                final upload = this.context.read<UploadService>();
-                // 영상으로 전환된 경우
-                if (result.selectedMediaType == MediaType.video) {
-                  await _handleVideoFromImagePicker(result, upload);
-                  // ✅ 미디어 추가 시 빈 상태 오버레이 숨기기
-                  onMediaAdded?.call();
-                  return;
-                }
-                // 이미지 업로드
-                await _handleImageFiles(result, upload);
-                // ✅ 미디어 추가 시 빈 상태 오버레이 숨기기
-                onMediaAdded?.call();
-              },
+              popImmediately: true,
             ),
         transitionDuration: const Duration(milliseconds: 200),
         reverseTransitionDuration: const Duration(milliseconds: 150),
@@ -90,6 +61,23 @@ class MediaUploadHandler {
         fullscreenDialog: true,
       ),
     );
+    if (result == null || !context.mounted) return;
+    if (editorService.networkMode) {
+      final upload = context.read<UploadService>();
+      if (result.selectedMediaType == MediaType.video) {
+        await _handleVideoFromImagePicker(result, upload);
+      } else {
+        await _handleImageFiles(result, upload);
+      }
+    } else {
+      if (result.selectedMediaType == MediaType.video) {
+        await _insertLocalVideo(result);
+      } else {
+        await _insertLocalImages(result);
+      }
+    }
+    onMediaAdded?.call();
+    onUploadComplete?.call();
   }
 
   /// 영상 업로드 처리
@@ -103,7 +91,7 @@ class MediaUploadHandler {
       debugPrint('[MediaUploadHandler] 비디오 정리 실패: $e');
     }
 
-    await Navigator.of(context).push<MediaPickerResult>(
+    final result = await Navigator.of(context).push<MediaPickerResult>(
       PageRouteBuilder(
         pageBuilder: (context, animation, secondaryAnimation) =>
             MediaPickerScreen(
@@ -112,42 +100,7 @@ class MediaUploadHandler {
               enableToggle: true,
               onMediaSelected: (file) {},
               onCancel: () {},
-              // ✅ "노드 먼저 추가 → 잠깐 여유 → pop" 방식으로 UX 안정화
-              onBeforePop: (result) async {
-                if (!this.context.mounted) return;
-                // ✅ 로컬 모드: 업로드 없이 로컬 경로로만 노드 추가
-                if (!editorService.networkMode) {
-                  if (result.selectedMediaType == MediaType.image) {
-                    await _insertLocalImages(result);
-                    onMediaAdded?.call();
-                    onUploadComplete?.call();
-                    return;
-                  }
-                  await _insertLocalVideo(result);
-                  onMediaAdded?.call();
-                  onUploadComplete?.call();
-                  return;
-                }
-
-                final upload = this.context.read<UploadService>();
-                // 이미지로 전환된 경우
-                if (result.selectedMediaType == MediaType.image) {
-                  await _handleImageFromVideoPicker(result, upload);
-                  // ✅ 미디어 추가 시 빈 상태 오버레이 숨기기
-                  onMediaAdded?.call();
-                  return;
-                }
-                // 영상 업로드 (trim/edit spec 전달)
-                await _uploadVideo(
-                  result.files.first,
-                  result.thumbnailPath,
-                  upload,
-                  trimSpec: result.trimSpec,
-                  editSpec: result.editSpec,
-                );
-                // ✅ 미디어 추가 시 빈 상태 오버레이 숨기기
-                onMediaAdded?.call();
-              },
+              popImmediately: true,
             ),
         transitionDuration: const Duration(milliseconds: 200),
         reverseTransitionDuration: const Duration(milliseconds: 150),
@@ -157,6 +110,29 @@ class MediaUploadHandler {
         fullscreenDialog: true,
       ),
     );
+    if (result == null || !context.mounted) return;
+    if (editorService.networkMode) {
+      final upload = context.read<UploadService>();
+      if (result.selectedMediaType == MediaType.image) {
+        await _handleImageFromVideoPicker(result, upload);
+      } else {
+        await _uploadVideo(
+          result.files.first,
+          result.thumbnailPath,
+          upload,
+          trimSpec: result.trimSpec,
+          editSpec: result.editSpec,
+        );
+      }
+    } else {
+      if (result.selectedMediaType == MediaType.image) {
+        await _insertLocalImages(result);
+      } else {
+        await _insertLocalVideo(result);
+      }
+    }
+    onMediaAdded?.call();
+    onUploadComplete?.call();
   }
 
   /// 이미지 파일 처리 (그룹 레이아웃 포함)
@@ -289,6 +265,7 @@ class MediaUploadHandler {
       },
       onDeleteNode: (nodeId) {
         debugPrint('[MediaUploadHandler] ❌ PageView 그룹 노드 삭제: $nodeId');
+        editorService.purgeNodeIdsFromHistory({groupPlaceholderId});
         editorService.deleteNode(groupPlaceholderId);
       },
       isMounted: () => context.mounted,
@@ -435,6 +412,7 @@ class MediaUploadHandler {
       },
       onDeleteNode: (nodeId) {
         debugPrint('[MediaUploadHandler] ❌ ImageRow 그룹 노드 삭제: $nodeId');
+        editorService.purgeNodeIdsFromHistory({groupPlaceholderId});
         editorService.deleteNode(groupPlaceholderId);
       },
       isMounted: () => context.mounted,
@@ -481,7 +459,7 @@ class MediaUploadHandler {
         }
       },
       onDeleteNode: (nodeId) {
-        // ✅ 업로드 실패 시 selection 이슈 방지를 위해 EditorService 경유
+        editorService.purgeNodeIdsFromHistory({nodeId});
         editorService.deleteNode(nodeId);
       },
       isMounted: () => context.mounted,
@@ -530,7 +508,7 @@ class MediaUploadHandler {
             // 🎯 키보드 유지 (이미지와 동일하게)
           },
       onDeleteNode: (nodeId) {
-        // ✅ 업로드 실패 시 selection 이슈 방지를 위해 EditorService 경유
+        editorService.purgeNodeIdsFromHistory({nodeId});
         editorService.deleteNode(nodeId);
       },
       isMounted: () => context.mounted,
@@ -648,6 +626,20 @@ class MediaUploadHandler {
 
       // 모든 업로드가 실패한 경우
       if (successfulTasks.isEmpty && files.isNotEmpty) {
+        debugPrint(
+          '[MediaUploadHandler] 모든 이미지 업로드 실패: files=${files.length}, '
+          'successfulTasks=${successfulTasks.length}',
+        );
+        if (kDebugMode) {
+          for (final nodeId in nodeIdToLocalPath.keys) {
+            final task = upload.getTaskForRef(nodeId);
+            if (task != null && task.error != null) {
+              debugPrint(
+                '[MediaUploadHandler] 실패 노드 refId=$nodeId: error=${task.error}',
+              );
+            }
+          }
+        }
         throw Exception(context.tr('editor_upload_failed'));
       }
     } on TimeoutException catch (e) {
@@ -662,8 +654,9 @@ class MediaUploadHandler {
       for (final nodeId in nodeIdToLocalPath.keys) {
         onDeleteNode(nodeId);
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
       debugPrint('[MediaUploadHandler] 이미지 업로드 실패: $e');
+      debugPrint('[MediaUploadHandler] stackTrace: $stackTrace');
       if (isMounted()) {
         await showErrorDialog(
           context.tr('editor_error'),

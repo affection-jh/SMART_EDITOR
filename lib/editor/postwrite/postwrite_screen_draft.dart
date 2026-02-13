@@ -25,6 +25,8 @@ mixin PostwriteScreenDraft<T extends StatefulWidget> on State<T> {
   FocusNode get editorFocusNode;
   DragService get dragService;
   MutableDocumentComposer get composer;
+  /// false이면 네트워크 업로드 검사 스킵(오프라인 임시저장)
+  bool get networkMode;
 
   /// 현재 상태에서 DraftData 생성
   DraftData? getCurrentDraftData() {
@@ -96,7 +98,7 @@ mixin PostwriteScreenDraft<T extends StatefulWidget> on State<T> {
       final autoDraft = await draftService.getAutoDraft();
       final isFromAutoDraft = autoDraft != null && autoDraft.id == draftId;
 
-      // 임시저장
+      // 임시저장 (networkMode false면 업로드 검사 스킵)
       final newDraftId = await draftService.saveDraft(
         editorService: editorService,
         title: finalTitle,
@@ -104,6 +106,7 @@ mixin PostwriteScreenDraft<T extends StatefulWidget> on State<T> {
         visibility: AccessLevel.private,
         existingDraftId: draftId,
         textStylingService: textStylingService,
+        networkMode: networkMode,
       );
 
       if (isFromAutoDraft) {

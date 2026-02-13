@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../editor/config/editor_config.dart';
+import '../../editor/utils/list_paragraph_meta.dart';
 import '../../editor/service/editor_service.dart';
 import '../../editor/service/node_component_service.dart';
 import '../../editor/component/row_image_component.dart';
@@ -70,6 +72,11 @@ class JsonExport {
 /// 편집 결과를 JSON(Map)으로 내보내는 유틸리티.
 /// - 구조 수집 및 직렬화를 모두 담당한다.
 class PostExporter {
+  /// 업로드 대기 안내 메시지 로케일 키
+  static const String kUploadWaitKey = 'editor_upload_wait';
+
+  static void _throwUploadWait() => throw StateError(kUploadWaitKey);
+
   /// 편집 중 문서를 JSON 문자열로 내보낸다.
   /// [forPublishing]이 true이면 uploadedUrls를 확인하여 네트워크 URL로 변환
   /// [allowPartialUpload]이 true이면 업로드 완료되지 않은 이미지는 로컬 경로로 유지 (임시저장용)
@@ -89,9 +96,55 @@ class PostExporter {
     return JsonExport.encode(map, pretty: pretty);
   }
 
-  /// 문서에서 제목 추출 (더 이상 사용되지 않음, 빈 문자열 반환)
-  static String getTitleFromDocument(MutableDocument document) {
+  /// 문서에서 제목 추출
+  /// - 제목 노드가 있으면 해당 텍스트 반환 (비어있으면 '')
+  /// - 제목 노드가 없으면 첫 번째 텍스트(Paragraph) 노드의 텍스트 반환
+  /// - 노드가 없으면 ''
+  static String extractTitleFromDocument(MutableDocument document) {
+    ParagraphNode? titleNode;
+    ParagraphNode? firstTextNode;
+    for (int i = 0; i < document.length; i++) {
+      final node = document.getNodeAt(i);
+      if (node == null) continue;
+      if (node is ParagraphNode) {
+        if (node.metadata[EditorConfig.titleNodeMetadataKey] == true) {
+          titleNode = node;
+          break;
+        }
+        if (firstTextNode == null) {
+          firstTextNode = node;
+        }
+      }
+    }
+    if (titleNode != null) {
+      return titleNode.text.text.trim();
+    }
+    if (firstTextNode != null) {
+      return firstTextNode.text.text.trim();
+    }
     return '';
+  }
+
+  /// 제목 노드 상태 확인
+  /// (hasTitleNode, titleNodeEmpty)
+  static ({bool hasTitleNode, bool titleNodeEmpty}) getTitleNodeStatus(
+    MutableDocument document,
+  ) {
+    for (int i = 0; i < document.length; i++) {
+      final node = document.getNodeAt(i);
+      if (node == null) continue;
+      if (node is ParagraphNode &&
+          node.metadata[EditorConfig.titleNodeMetadataKey] == true) {
+        final isEmpty = node.text.text.trim().isEmpty;
+        return (hasTitleNode: true, titleNodeEmpty: isEmpty);
+      }
+    }
+    return (hasTitleNode: false, titleNodeEmpty: false);
+  }
+
+  /// 문서에서 제목 추출 (더 이상 사용되지 않음, extractTitleFromDocument 사용)
+  static String getTitleFromDocument(MutableDocument document) {
+    return extractTitleFromDocument(document);
   }
 
   /// 제목이 없으면 본문에서 발췌 (최대 30자)
@@ -207,6 +260,7 @@ class PostExporter {
 
         final align = meta['textAlign'] as String?;
         final fontFamily = meta['fontFamily'] as String?;
+        final listType = ListParagraphMeta.getListType(meta);
 
         final nodeMap = <String, dynamic>{
           'id': node.id,
@@ -215,12 +269,25 @@ class PostExporter {
           'spans': _buildParagraphSpans(node.text),
         };
 
-        // 필요한 필드만 추가
-        if (align != null && align != 'center') {
+        // 정렬: left/center/right 항상 export (center도 복원되도록)
+        if (align != null && align.isNotEmpty) {
           nodeMap['align'] = align;
         }
         if (fontFamily != null && fontFamily.isNotEmpty) {
           nodeMap['fontFamily'] = fontFamily;
+        }
+        if (meta[EditorConfig.titleNodeMetadataKey] == true) {
+          nodeMap['isTitle'] = true;
+        }
+        // 리스트 프리픽스 메타데이터 (보기 모드 렌더링용)
+        if (listType != null) {
+          nodeMap['listType'] = listType;
+          if (listType == ListParagraphMeta.typeNumbered) {
+            nodeMap['listIndex'] = ListParagraphMeta.getListIndex(meta);
+          }
+          if (listType == ListParagraphMeta.typeChecklist) {
+            nodeMap['checked'] = ListParagraphMeta.isChecked(meta);
+          }
         }
 
         nodes.add(nodeMap);
@@ -264,20 +331,14 @@ class PostExporter {
               final isUploading = editorService.isNodeUploading(node.id);
 
               if (isUploading) {
-                throw StateError(
-                  '임시저장 불가: 이미지가 업로드 중입니다. '
-                  '이미지 업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id}, URL: ${node.imageUrl})',
-                );
+                _throwUploadWait();
               } else if (allowPartialUpload) {
                 // allowPartialUpload이 true이면 로컬 경로 유지
                 debugPrint(
-                  '[PostExporter] 🎯 임시저장: 단일 이미지 로컬 경로 유지 (노드 ID: ${node.id})',
+                  '[PostExporter] 임시저장: 단일 이미지 로컬 경로 유지 (노드 ID: ${node.id})',
                 );
               } else {
-                throw StateError(
-                  '${allowPartialUpload ? "임시저장" : "발행"} 불가: 이미지가 업로드되지 않았습니다. '
-                  '이미지 업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id}, URL: ${node.imageUrl})',
-                );
+                _throwUploadWait();
               }
             }
           }
@@ -333,11 +394,7 @@ class PostExporter {
               final isUploading = editorService.isNodeUploading(node.id);
 
               if (isUploading) {
-                throw StateError(
-                  '임시저장 불가: 이미지 행의 일부 이미지가 업로드 중입니다. '
-                  '이미지 업로드가 완료될 때까지 기다려주세요. '
-                  '(노드 ID: ${node.id}, 실패한 URL: ${failedUrls.join(", ")})',
-                );
+                _throwUploadWait();
               } else {
                 debugPrint(
                   '[PostExporter] ⚠️ ImageRow 업로드 미완료 URL 무시하고 진행: nodeId=${node.id}, drop=${failedUrls.join(", ")}',
@@ -350,10 +407,7 @@ class PostExporter {
           } else if (node.imageUrls.any((url) => !_isNetworkUrl(url))) {
             final isUploading = editorService.isNodeUploading(node.id);
             if (isUploading) {
-              throw StateError(
-                '임시저장 불가: 이미지 행이 업로드 중입니다. '
-                '이미지 업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id})',
-              );
+              _throwUploadWait();
             } else if (allowPartialUpload) {
               debugPrint(
                 '[PostExporter] 🎯 임시저장: ImageRow 로컬 경로 유지 (노드 ID: ${node.id})',
@@ -473,10 +527,7 @@ class PostExporter {
             if (failedUrls.isNotEmpty) {
               final isUploading = editorService.isNodeUploading(node.id);
               if (isUploading) {
-                throw StateError(
-                  '임시저장 불가: 페이지뷰 이미지가 업로드 중입니다. '
-                  '업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id}, 실패한 URL: ${failedUrls.join(", ")})',
-                );
+                _throwUploadWait();
               } else {
                 debugPrint(
                   '[PostExporter] ⚠️ PageView 업로드 미완료 URL 무시하고 진행: nodeId=${node.id}, drop=${failedUrls.join(", ")}',
@@ -489,10 +540,7 @@ class PostExporter {
           } else if (node.imageUrls.any((url) => !_isNetworkUrl(url))) {
             final isUploading = editorService.isNodeUploading(node.id);
             if (isUploading) {
-              throw StateError(
-                '임시저장 불가: 페이지뷰 이미지가 업로드 중입니다. '
-                '업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id})',
-              );
+              _throwUploadWait();
             } else {
               debugPrint(
                 '[PostExporter] ⚠️ PageView uploadedUrls 없음 + 로컬 포함: 로컬 이미지는 무시하고 진행 (nodeId=${node.id})',
@@ -621,25 +669,15 @@ class PostExporter {
               }
 
               if (foundUrl == null) {
-                throw StateError(
-                  '${allowPartialUpload ? '임시저장' : '발행'} 불가: 비디오가 업로드되지 않았습니다. '
-                  '비디오 업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id}, URL: ${node.url})',
-                );
+                _throwUploadWait();
               }
             } else {
-              throw StateError(
-                '${allowPartialUpload ? '임시저장' : '발행'} 불가: 비디오가 업로드되지 않았습니다. '
-                '비디오 업로드가 완료될 때까지 기다려주세요. (노드 ID: ${node.id})',
-              );
+              _throwUploadWait();
             }
           }
 
           if (forPublishing && !_isNetworkUrl(videoUrl)) {
-            throw StateError(
-              '발행 불가: 비디오 URL이 로컬 경로입니다. '
-              '비디오 업로드가 완료되지 않았거나 변환에 실패했습니다. '
-              '(노드 ID: ${node.id}, URL: $videoUrl)',
-            );
+            _throwUploadWait();
           }
         }
 
@@ -684,14 +722,21 @@ class PostExporter {
       }
 
       if (node is LinkNode) {
-        nodes.add({
+        final meta = node.metadata;
+        final padding = (meta['padding'] as String?)?.trim();
+        final viewMode = (meta['viewMode'] as String?)?.trim();
+        final nodeMap = <String, dynamic>{
           'id': node.id,
           'type': 'link',
           'url': node.url,
           'title': node.title,
           'description': node.description,
           'thumbnailUrl': node.thumbnailUrl,
-        });
+          // 🎯 center/full, image/text-only 모드 항상 명시적 export
+          'padding': (padding == 'full') ? 'full' : 'center',
+          if (viewMode == 'compact') 'viewMode': 'compact',
+        };
+        nodes.add(nodeMap);
         continue;
       }
 
@@ -699,16 +744,15 @@ class PostExporter {
       nodes.add({'id': node.id, 'type': node.runtimeType.toString()});
     }
 
-    // 제목은 빈 문자열로 설정
-    final title = '';
+    // 제목: 제목 노드 텍스트 > 첫 번째 텍스트 노드 > 빈 문자열
+    final title = extractTitleFromDocument(doc);
 
-    // 초안 뽑기
     final Map<String, dynamic> result = {
       'title': title,
       'content': {'nodes': nodes},
     };
 
-    // 전역 폰트 사이즈 저장
+    // 전역 폰트 사이즈 (있을 때만 추가)
     if (textStylingService != null) {
       try {
         final globalFontSize = (textStylingService as dynamic).globalFontSize;
@@ -829,6 +873,21 @@ class PostExporter {
   /// 네트워크 URL인지 확인하는 헬퍼 함수
   static bool _isNetworkUrl(String url) {
     return url.startsWith('http://') || url.startsWith('https://');
+  }
+
+  /// onPublish 콜백에서 최종 발행 페이로드 생성
+  /// exportedJson을 파싱 후 title, thumbnailImageUrl, accessLevel을 명시적으로 설정
+  static Map<String, dynamic> buildPublishPayload({
+    required String title,
+    required String? thumbnailImageUrl,
+    required String accessLevel,
+    required String exportedJson,
+  }) {
+    final payload = jsonDecode(exportedJson) as Map<String, dynamic>;
+    payload['title'] = title;
+    payload['thumbnailImageUrl'] = thumbnailImageUrl;
+    payload['accessLevel'] = accessLevel;
+    return payload;
   }
 }
 

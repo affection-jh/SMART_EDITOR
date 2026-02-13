@@ -13,6 +13,7 @@ import 'toolbar_types.dart';
 import 'toolbar_constants.dart';
 import 'toolbar_components.dart';
 import 'toolbar_utils.dart';
+import '../utils/list_paragraph_meta.dart';
 
 // 상단 확장 행 콘텐츠 (DefaultToolbar 내부 전용)
 extension _TopExpandedRow on _DefaultToolbarState {
@@ -99,8 +100,6 @@ extension _TopExpandedRow on _DefaultToolbarState {
               size: 28,
             ),
 
-            SizedBox(width: 40),
-
             // 오른쪽 끝으로 밀기
           ],
         );
@@ -110,6 +109,56 @@ extension _TopExpandedRow on _DefaultToolbarState {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
+              // 리스트: 번호 / 불릿 / 체크리스트
+              ToolbarChip(
+                svgPath: 'assets/icons/numbered.svg',
+                label: context.tr('editor_list_numbered'),
+                size: 24,
+                onTap: () {
+                  widget.editorService.insertEmptyListParagraphAfterCaret(
+                    ListParagraphMeta.typeNumbered,
+                  );
+                  _updateStyles(updateAlignment: false);
+                  _toggle(ToolbarSection.none);
+                },
+              ),
+              ToolbarChip(
+                svgPath: 'assets/icons/bullet.svg',
+                label: context.tr('editor_list_bullet'),
+                size: 22,
+                onTap: () {
+                  widget.editorService.insertEmptyListParagraphAfterCaret(
+                    ListParagraphMeta.typeBullet,
+                  );
+                  _updateStyles(updateAlignment: false);
+                  _toggle(ToolbarSection.none);
+                },
+              ),
+              ToolbarChip(
+                svgPath: 'assets/icons/checklist.svg',
+                label: context.tr('editor_list_checklist'),
+                size: 28,
+                onTap: () {
+                  widget.editorService.insertEmptyListParagraphAfterCaret(
+                    ListParagraphMeta.typeChecklist,
+                  );
+                  _updateStyles(updateAlignment: false);
+                  _toggle(ToolbarSection.none);
+                },
+              ),
+              ToolbarChip(
+                svgPath: 'assets/icons/quote.svg',
+                label: context.tr('editor_list_quote'),
+                size: 23,
+                onTap: () {
+                  widget.editorService.insertEmptyListParagraphAfterCaret(
+                    ListParagraphMeta.typeQuote,
+                  );
+                  _updateStyles(updateAlignment: false);
+                  _toggle(ToolbarSection.none);
+                },
+              ),
+
               ToolbarChip(
                 svgPath: 'assets/icons/link.svg',
                 label: context.tr('editor_link'),
@@ -117,7 +166,7 @@ extension _TopExpandedRow on _DefaultToolbarState {
                 onTap: () {
                   Navigator.of(context).push(
                     PageRouteBuilder(
-                      opaque: false,
+                      opaque: true,
                       barrierDismissible: true,
                       transitionDuration: Duration.zero,
                       reverseTransitionDuration: Duration.zero,
@@ -283,6 +332,7 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
   };
 
   TextAlign _currentAlignment = TextAlign.left;
+  String? _currentListType; // 'numbered' | 'bullet' | 'checklist' | null
   ToolbarSection _expanded = ToolbarSection.none;
   TextPanel _textPanel = TextPanel.none;
   // (reserved) 대표 아이콘 기준 정렬이 필요할 때 사용할 수 있는 앵커 키
@@ -298,12 +348,16 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
   // 🎯 최적화: 스타일 캐싱
   Map<String, bool>? _cachedStyles;
   TextAlign? _cachedAlignment;
+  String? _cachedListType;
   String? _lastSelectionHash; // 선택 상태 해시 (변경 감지용)
 
   // 🎯 최적화: 색상/폰트 크기 캐싱
   Color? _cachedTextColor;
   double? _cachedFontSize;
   List<Color>? _cachedTextColors;
+
+  /// 범위 선택 → collapsed 전환 시 툴바 폰트 크기를 preferences에 반영하기 위한 플래그
+  bool _hadRangeSelectionBefore = false;
 
   @override
   void initState() {
@@ -361,6 +415,17 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
     }
     _lastSelectionHash = selectionHash;
 
+    // 🎯 범위 선택 시 툴바에 보이는 폰트 크기 저장; collapsed 전환 시 preferences에 반영해 새 입력이 툴바와 동기화
+    if (hasSelection) {
+      widget.stylingService.captureFontSizeFromSelection();
+      _hadRangeSelectionBefore = true;
+    } else if (isCollapsed && _hadRangeSelectionBefore) {
+      widget.stylingService.applyLastSelectionFontSizeWhenCollapsed();
+      _hadRangeSelectionBefore = false;
+    } else {
+      _hadRangeSelectionBefore = false;
+    }
+
     if (_hasTextSelection != hasSelection) {
       setState(() {
         _hasTextSelection = hasSelection;
@@ -406,7 +471,10 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
   }
 
   /// 🎯 스타일만 업데이트 (selection 변경 시 사용, alignment는 업데이트 안 함)
-  void _updateStyles({bool updateAlignment = false}) {
+  void _updateStyles({
+    bool updateAlignment = false,
+    bool updateListType = true,
+  }) {
     if (!mounted) return;
 
     final newStyles = widget.stylingService.getCurrentStyles();
@@ -420,6 +488,12 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
       widget.editorService.setCurrentParagraphAlignment(newAlignment);
     }
 
+    // 🎯 리스트 타입: 현재 포커스 문단 기준
+    String? newListType;
+    if (updateListType) {
+      newListType = widget.editorService.currentParagraphListType;
+    }
+
     // 🎯 캐시와 비교하여 실제 변경 여부 확인
     bool needsUpdate = false;
 
@@ -429,6 +503,12 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
           _currentAlignment != newAlignment) {
         needsUpdate = true;
       }
+    }
+
+    // 리스트 타입 변경 확인
+    if (updateListType &&
+        (_cachedListType != newListType || _currentListType != newListType)) {
+      needsUpdate = true;
     }
 
     // 스타일 변경 확인 (캐시 우선 비교)
@@ -450,11 +530,17 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
       if (updateAlignment && newAlignment != null) {
         _cachedAlignment = newAlignment;
       }
+      if (updateListType) {
+        _cachedListType = newListType;
+      }
 
       setState(() {
         _currentStyles = newStyles;
         if (updateAlignment && newAlignment != null) {
           _currentAlignment = newAlignment;
+        }
+        if (updateListType) {
+          _currentListType = newListType;
         }
       });
     }
@@ -844,7 +930,7 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
     ).colorScheme.onSurface.withOpacity(0.1);
     final Color onSurface = Theme.of(context).colorScheme.onSurface;
     final currentSize = _getCurrentFontSize();
-    final isActive = currentSize == size;
+    final isActive = currentSize != null && currentSize == size;
 
     return Material(
       color: Colors.transparent,
@@ -893,7 +979,10 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
     final Color onSurface = Theme.of(
       context,
     ).colorScheme.onSurface.withOpacity(0.6);
-    final currentSize = _getCurrentFontSize().toInt();
+    final currentSize = _getCurrentFontSize();
+    final label = currentSize == null
+        ? context.tr('editor_font_size_mixed')
+        : '${currentSize.toInt()}';
     return Material(
       color: _textPanel == TextPanel.size ? surfaceVariant : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
@@ -912,7 +1001,7 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
           child: Row(
             children: [
               Text(
-                '$currentSize',
+                label,
                 style: TextStyle(
                   color: onSurface,
                   fontWeight: FontWeight.w400,
@@ -953,7 +1042,7 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SvgPicture.asset(
-                'assets/icons/ic_text.svg',
+                'assets/icons/text.svg',
                 width: 19.5,
                 height: 19.5,
                 colorFilter: ColorFilter.mode(
@@ -1074,15 +1163,12 @@ class _DefaultToolbarState extends State<DefaultToolbar> {
     );
   }
 
-  // 현재 폰트 사이즈 가져오기 (캐싱)
-  double _getCurrentFontSize() {
-    // 🎯 캐시가 있으면 반환
-    if (_cachedFontSize != null) {
-      return _cachedFontSize!;
-    }
-
-    _cachedFontSize = getCurrentFontSize(widget.stylingService);
-    return _cachedFontSize!;
+  // 현재 폰트 사이즈 가져오기 (캐싱). 선택 영역에 서로 다른 크기가 섞여 있으면 null(mixed)
+  double? _getCurrentFontSize() {
+    if (_cachedFontSize != null) return _cachedFontSize;
+    final result = getCurrentFontSize(widget.stylingService);
+    if (result != null) _cachedFontSize = result;
+    return result;
   }
 
   // 형광펜 색상 팔레트 표시

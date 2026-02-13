@@ -12,6 +12,7 @@ import 'package:super_editor/super_editor.dart';
 import 'dart:math' as math;
 import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../utils/link_meta_fetcher.dart';
 import 'package:flutter/foundation.dart';
 
@@ -219,17 +220,37 @@ class _LinkComponentState extends State<_LinkComponent>
   // 🎯 메타데이터 재조회 시도 여부 (1번만 시도)
   bool _hasTriedFetchingMeta = false;
 
+  /// 미리보기와 동일: 저장된 썸네일이 없으면 URL 도메인 기준 파비콘 사용
+  String _getEffectiveThumbnailUrl() {
+    if (widget.thumbnailUrl.isNotEmpty) return widget.thumbnailUrl;
+    final raw = widget.url.trim();
+    if (raw.isEmpty) return '';
+    final normalized = LinkMetaFetcher.normalizeUrl(raw) ?? raw;
+    try {
+      final uri = Uri.parse(normalized);
+      final host = uri.host;
+      if (host.isEmpty) return '';
+      final domain = host.replaceFirst('www.', '');
+      return 'https://www.google.com/s2/favicons?domain=$domain&sz=64';
+    } catch (_) {
+      return '';
+    }
+  }
+
   Widget _buildThumbnail(BoxConstraints constraints) {
+    final displayUrl = _getEffectiveThumbnailUrl();
+    if (displayUrl.isEmpty) return _buildIconPlaceholder();
+
     final decodeWidth = widget.isEditing ? constraints.maxWidth : null;
 
     final isLocal =
-        !widget.thumbnailUrl.startsWith('http://') &&
-        !widget.thumbnailUrl.startsWith('https://');
+        !displayUrl.startsWith('http://') &&
+        !displayUrl.startsWith('https://');
     final ImageProvider baseProvider = isLocal
-        ? FileImage(File(widget.thumbnailUrl))
+        ? FileImage(File(displayUrl))
         : CachedNetworkImageProvider(
-            widget.thumbnailUrl,
-            cacheKey: widget.thumbnailUrl,
+            displayUrl,
+            cacheKey: displayUrl,
             cacheManager: EditImageCacheManager.instance,
           );
     final ImageProvider imageProvider = decodeWidth != null
@@ -507,6 +528,14 @@ class _LinkComponentState extends State<_LinkComponent>
     final editorService = widget.dragService?.editorService;
     Document? doc = editorService?.document;
 
+    // 🎯 읽기 모드: dragService 없을 때 SuperEditorState에서 document 가져오기
+    if (doc == null && !widget.isEditing) {
+      // ignore: invalid_use_of_visible_for_testing_member
+      final seState = context.findAncestorStateOfType<SuperEditorState>();
+      // ignore: invalid_use_of_visible_for_testing_member
+      doc = seState?.editContext.editor.document;
+    }
+
     final composerSelection =
         editorService?.editor.composer.selectionNotifier.value;
 
@@ -583,7 +612,7 @@ class _LinkComponentState extends State<_LinkComponent>
                             ? const SizedBox.shrink(
                                 key: ValueKey('link_thumb_compact'),
                               )
-                            : (widget.thumbnailUrl.isNotEmpty
+                            : (_getEffectiveThumbnailUrl().isNotEmpty
                                   ? AspectRatio(
                                       key: const ValueKey('link_thumb_image'),
                                       aspectRatio: 16 / 9,
@@ -608,9 +637,12 @@ class _LinkComponentState extends State<_LinkComponent>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // 제목
+                          // 제목 (HTML 엔티티 &amp; 등 디코딩)
                           Text(
-                            widget.title.isNotEmpty ? widget.title : widget.url,
+                            (widget.title.isNotEmpty
+                                    ? LinkMetaFetcher.decodeHtmlEntities(
+                                        widget.title)
+                                    : widget.url),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -669,7 +701,21 @@ class _LinkComponentState extends State<_LinkComponent>
                             }
                             imageService.selectImage(widget.nodeId);
                           }
-                        : null,
+                        : (!widget.isEditing
+                            ? () async {
+                                // 🎯 보기 모드: 링크 탭 시 웹브라우저로 열기
+                                final raw = widget.url.trim();
+                                if (raw.isEmpty) return;
+                                final normalized =
+                                    LinkMetaFetcher.normalizeUrl(raw) ?? raw;
+                                final uri = Uri.tryParse(normalized);
+                                if (uri != null &&
+                                    await canLaunchUrl(uri)) {
+                                  await launchUrl(uri,
+                                      mode: LaunchMode.externalApplication);
+                                }
+                              }
+                            : null),
                     onLongPressStart:
                         widget.isEditing && widget.dragService != null
                         ? (details) {

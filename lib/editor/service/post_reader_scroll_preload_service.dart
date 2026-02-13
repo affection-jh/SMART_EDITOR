@@ -31,13 +31,32 @@ class PostReaderScrollPreloadService {
     _lastPreloadTriggerTime = null;
   }
 
+  /// 진입 시 초기 프리로드 (첫 화면 미디어부터 배치 단위로 로드)
+  /// 완료 시 Future가 끝나며, 이후 스크롤 시 preloadNextBatch로 이어서 호출하면 됨.
+  Future<void> preloadInitialBatch({
+    required DraftData draft,
+    required BuildContext context,
+    required bool Function() mounted,
+    void Function(int imageCount, int videoCount)? onProgress,
+  }) async {
+    _lastPreloadedMediaNodeIndex = 0;
+    _lastPreloadTriggerTime = null;
+    await preloadNextBatch(
+      draft: draft,
+      context: context,
+      mounted: mounted,
+      onProgress: onProgress,
+    );
+  }
+
   /// dispose 시 호출
   void dispose() {
     _preloadOp++;
     _isPreloading = false;
   }
 
-  /// 다음 배치 프리로드
+  /// 다음 배치 프리로드 (스크롤 시 호출 또는 초기 배치 후 이어서 호출)
+  /// 초기 진입 시에는 [preloadInitialBatch]를 먼저 호출하면 됨.
   Future<void> preloadNextBatch({
     required DraftData draft,
     required BuildContext context,
@@ -46,7 +65,7 @@ class PostReaderScrollPreloadService {
   }) async {
     if (_isPreloading) return;
 
-    // Throttling
+    // Throttling (스크롤 트리거 시에만; 초기 배치는 _lastPreloadTriggerTime null이라 통과)
     final now = DateTime.now();
     if (_lastPreloadTriggerTime != null &&
         now.difference(_lastPreloadTriggerTime!) < _throttleDuration) {
@@ -62,7 +81,6 @@ class PostReaderScrollPreloadService {
       return;
     }
 
-    // DraftData의 content에서 문서 내용 파싱
     Map<String, dynamic> content;
     try {
       content = json.decode(draft.content) as Map<String, dynamic>;
@@ -72,72 +90,64 @@ class PostReaderScrollPreloadService {
       return;
     }
 
-    Future.microtask(() async {
-      try {
-        if (!mounted() || op != _preloadOp) {
-          _isPreloading = false;
-          return;
-        }
-
-        // 미디어 URL 추출
-        final mediaUrls = _extractMediaUrls(
-          content,
-          startIndex: _lastPreloadedMediaNodeIndex,
-          batchSize: _preloadBatchSize,
-        );
-
-        final images =
-            mediaUrls['images']
-                ?.take(_maxImagesPerBatch)
-                .toList(growable: false) ??
-            <String>[];
-        final videos =
-            mediaUrls['videos']
-                ?.take(_maxVideosPerBatch)
-                .toList(growable: false) ??
-            <String>[];
-
-        if (images.isEmpty && videos.isEmpty) {
-          _isPreloading = false;
-          return;
-        }
-
-        onProgress?.call(images.length, videos.length);
-
-        // 병렬 프리로드
-        final futures = <Future>[];
-
-        // 이미지 프리로드
-        if (images.isNotEmpty && context.mounted) {
-          futures.add(_preloadImages(context, images, mounted, op));
-        }
-
-        // 비디오 프리로드
-        if (videos.isNotEmpty) {
-          futures.add(_preloadVideos(videos, mounted, op));
-        }
-
-        if (futures.isNotEmpty) {
-          if (!mounted() || op != _preloadOp) {
-            _isPreloading = false;
-            return;
-          }
-
-          await Future.wait(futures, eagerError: false);
-        }
-
-        if (!mounted() || op != _preloadOp) {
-          _isPreloading = false;
-          return;
-        }
-
-        _lastPreloadedMediaNodeIndex += _preloadBatchSize;
-      } catch (e) {
-        debugPrint('[ScrollPreload] 프리로드 오류: $e');
-      } finally {
+    try {
+      if (!mounted() || op != _preloadOp) {
         _isPreloading = false;
+        return;
       }
-    });
+
+      final mediaUrls = _extractMediaUrls(
+        content,
+        startIndex: _lastPreloadedMediaNodeIndex,
+        batchSize: _preloadBatchSize,
+      );
+
+      final images =
+          mediaUrls['images']
+              ?.take(_maxImagesPerBatch)
+              .toList(growable: false) ??
+          <String>[];
+      final videos =
+          mediaUrls['videos']
+              ?.take(_maxVideosPerBatch)
+              .toList(growable: false) ??
+          <String>[];
+
+      if (images.isEmpty && videos.isEmpty) {
+        _isPreloading = false;
+        return;
+      }
+
+      onProgress?.call(images.length, videos.length);
+
+      final futures = <Future>[];
+
+      if (images.isNotEmpty && context.mounted) {
+        futures.add(_preloadImages(context, images, mounted, op));
+      }
+      if (videos.isNotEmpty) {
+        futures.add(_preloadVideos(videos, mounted, op));
+      }
+
+      if (futures.isNotEmpty) {
+        if (!mounted() || op != _preloadOp) {
+          _isPreloading = false;
+          return;
+        }
+        await Future.wait(futures, eagerError: false);
+      }
+
+      if (!mounted() || op != _preloadOp) {
+        _isPreloading = false;
+        return;
+      }
+
+      _lastPreloadedMediaNodeIndex += _preloadBatchSize;
+    } catch (e) {
+      debugPrint('[ScrollPreload] 프리로드 오류: $e');
+    } finally {
+      _isPreloading = false;
+    }
   }
 
   /// 이미지 프리로드
@@ -253,5 +263,22 @@ class PostReaderScrollPreloadService {
   bool _isValidUrl(String url) {
     return url.isNotEmpty &&
         (url.startsWith('http://') || url.startsWith('https://'));
+  }
+
+  /// 첫 배치(초기 화면) 네트워크 이미지 URL 목록.
+  /// 로딩 스킵 여부 판단용(페이로드 없음 체크·디스크 캐시 체크).
+  List<String> getInitialBatchImageUrls(DraftData draft) {
+    try {
+      final content = json.decode(draft.content) as Map<String, dynamic>;
+      final mediaUrls = _extractMediaUrls(
+        content,
+        startIndex: 0,
+        batchSize: _preloadBatchSize,
+      );
+      final list = mediaUrls['images'] ?? <String>[];
+      return list.take(_maxImagesPerBatch).toList(growable: false);
+    } catch (_) {
+      return <String>[];
+    }
   }
 }
